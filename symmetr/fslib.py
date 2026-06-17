@@ -447,6 +447,12 @@ def r_mag_fin(fin):
             n = 0
     return mags
 
+def r_n_atoms(lines):
+    for i, line in enumerate(lines):
+        if 'Number of atoms in unit cell:' in line:
+            return int(lines[i + 1].strip())
+    return None
+
 def r_tolerance(lines):
     for line in lines:
         if 'Tolerance:' in line:

@@ -332,22 +332,45 @@ def sym_res_exp(opt,printit=False):
     if same_op_sym:
         X = symmetrize.symmetrize_same_op(X,s_opt)
 
+    if opt['atom2'] != -1:
+        X_2 = None
+        for sym in syms_L:
+            if sym.permutations[opt['atom']] == opt['atom2']:
+                X_2 = X.transform(sym)
+                if opt['round_prec'] is not None:
+                    X_2.round(opt['round_prec'])
+                break
+        if X_2 is None:
+            raise Exception('Did not find symmetry connecting the two atoms!')
+
     if opt['transform_result']:
         X.convert(T)
+        if opt['atom2'] != -1:
+            X_2.convert(T)
 
     n_op = opt['op_lengths'][0] + opt['op_lengths'][1]
     if opt['numX']:
         t1 = time.perf_counter()
         X = X.convert2tensor(opt['num_prec'])
-        #X = X.convert2tensor(None)
         t2 = time.perf_counter()
+        if opt['atom2'] != -1:
+            X_2 = X_2.convert2tensor(opt['num_prec'])
     Xm = st.sub_m(X,n_op)
+    if opt['atom2'] != -1:
+        Xm_2 = st.sub_m(X_2,n_op)
 
     if printit:
         Xm.pprint()
         if opt['latex']:
-            Xm.pprint(latex=True,no_newline=no_newline)  
+            Xm.pprint(latex=True,no_newline=no_newline)
+        if opt['atom2'] != -1:
+            print('Response tensor for atom %s' % opt['atom2'])
+            Xm_2.pprint()
+            if opt['latex']:
+                Xm_2.pprint(latex=True,no_newline=no_newline)
 
+    if opt['atom2'] != -1:
+        return Xm, Xm_2
     return Xm
 
 def sym_res(opt,printit=False):

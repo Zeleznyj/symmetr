@@ -169,6 +169,9 @@ def get_syms(opt):
         idxs1 = [i+1 for i in idxs]
         print('Using symmetry operations: {}'.format(idxs1))
 
+    if opt['inp']:
+        syms = _expand_perms(syms, lines)
+
     return syms
 
 def get_T(opt,nonmag=False):
@@ -321,10 +324,31 @@ def get_T(opt,nonmag=False):
 
     return T
 
+def _expand_perms(syms, lines):
+    """
+    When findsym finds a conventional cell smaller than the input cell, the permutations
+    from r_sym only cover the conventional cell atoms. This expands the permutations to
+    cover all input atoms by using get_full_permutations (which also generates the
+    additional lattice-translation variants of each symmetry operation).
+    """
+    if not (syms and syms[0].permutations is not None):
+        return syms
+    n_input = fslib.r_n_atoms(lines)
+    if n_input is None or n_input <= len(syms[0].permutations):
+        return syms
+    perms = get_full_permutations(lines, debug=False)
+    syms_full = []
+    for i, sym in enumerate(syms):
+        for j in range(len(perms[i])):
+            sym_n = sym.copy()
+            sym_n.permutations = perms[i][j]
+            syms_full.append(sym_n)
+    return syms_full
+
 def get_syms_nonmag(opt):
     lines = fslib.run_fs_nonmag(opt['inp'])
     syms = fslib.r_sym(lines)
-    
+
     syms_g = []
     for sym in syms:
         syms_g.append(findsym2sym(sym))
@@ -347,6 +371,8 @@ def get_syms_nonmag(opt):
                                                  )
         idxs1 = [i+1 for i in idxs]
         print('Using symmetry operations: {}'.format(idxs1))
+
+    syms = _expand_perms(syms, lines)
 
     return syms
 
@@ -422,16 +448,6 @@ def get_syms_noso(opt):
 
     for sym in syms_nm:
         sym.convert(Ti*Tnm,in_place=True)
-
-    if len(mags) > len(syms_nm[0].permutations):
-        perms = get_full_permutations(lines_nm,debug=False)
-        syms_nm_full = []
-        for i, sym in enumerate(syms_nm):
-            for j in range(len(perms[i])):
-                sym_n = sym.copy()
-                sym_n.permutations = perms[i][j]
-                syms_nm_full.append(sym_n)
-        syms_nm = syms_nm_full
 
     #there is a bug in findsym, where sometimes in a non-magnetic case, there is a wrong symmetry
     #There should be a symmetry with time-reversal for every symmetry without time-reversal, but
