@@ -170,7 +170,10 @@ def get_syms(opt):
         print('Using symmetry operations: {}'.format(idxs1))
 
     if opt['inp']:
-        syms = _expand_perms(syms, lines)
+        try:
+            syms = _expand_perms(syms, lines)
+        except:
+            print('WARNING: Unable to expand the permutations.')
 
     return syms
 
