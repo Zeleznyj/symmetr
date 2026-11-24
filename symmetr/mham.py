@@ -196,9 +196,69 @@ def trans_mag_Ham_perms(H,perm,params):
 
     return H_t
 
-def equiv(H,sites,syms,T=None,debug=False):
+def sort_perm(sites):
+    """Permutation that brings a list of sites into sorted order.
+ 
+    Returns perm such that perm[i] is the new position of the slot currently
+    at position i. This is the same convention used by perm_ind inside
+    trans_mag_ham, i.e. ind_p[perm[i]] = ind[i].
+ 
+    The sort is stable, so slots carrying identical sites keep their relative
+    order. For a tensor already symmetrized over those slots the choice is
+    immaterial, but stability keeps the behaviour reproducible.
+ 
+    Args:
+        sites (list): list of atomic sites (as returned by trans_sites)
+    Returns:
+        perm (list): the permutation
+    """
+ 
+    order = sorted(list(range(len(sites))), key=lambda i: sites[i])
+    perm = [0] * len(sites)
+    for new_pos, old_pos in enumerate(order):
+        perm[old_pos] = new_pos
+ 
+    return perm
+ 
+ 
+def permute_ham_slots(H, perm):
+    """Permutes the slots (tensor indices) of the magnetic Hamiltonian.
+ 
+    This is pure relabelling: it changes which magnetic moment is contracted
+    with which tensor index. It does not touch the values. All indices are of
+    the same type (ind_types = (-1,)*order), so no covariant/contravariant
+    bookkeeping is involved.
+ 
+    Args:
+        H (class tensor): the magnetic Hamiltonian
+        perm (list): permutation, perm[i] is the new position of slot i
+    Returns:
+        H_p (class tensor): the Hamiltonian with permuted slots
+    """
+ 
+    if list(perm) == list(range(len(perm))):
+        return H
+ 
+    H_p = H.copy0()
+    for ind in H:
+        ind_p = [0] * len(ind)
+        for i, ii in enumerate(ind):
+            ind_p[perm[i]] = ii
+        H_p[tuple(ind_p)] = H[ind]
+ 
+    return H_p
+ 
+ 
+def equiv(H, sites, syms, T=None, debug=False):
     """Transform H for one set of sites to all sites that are related by symmetry operation
-
+ 
+    The returned Hamiltonians are canonicalized: the slot order of each tensor
+    matches the sorted site tuple used as its dictionary key. Without this the
+    key and the slot order disagree whenever a symmetry operation produces a
+    site list that is not already sorted (e.g. [1,1,1,2] -> [2,2,2,1], keyed as
+    (1,2,2,2)), which silently attaches the symmetrized block of indices to the
+    wrong sites.
+ 
     Args:
         H (class tensor): the magnetic Hamiltonian.
         sites (list): list of atomic sites
@@ -207,22 +267,30 @@ def equiv(H,sites,syms,T=None,debug=False):
             Must transform syms to the coordinate system in which H is given.
     Returns:
         Asites (dictionary): the keys are all the equivalent sets of sites. Asites[sites] is the
-            transformed Hamiltonian for the sites.
+            transformed Hamiltonian for the sites, with slots ordered to match the key.
     """
-
+ 
     sites = clean_sites(sites)
-
+ 
     Asites = {}
-    Asites[tuple(sorted(sites))] = H
-
+    # the input may itself be given in unsorted order
+    Asites[tuple(sorted(sites))] = permute_ham_slots(H, sort_perm(sites))
+ 
     for sym in syms:
-        sites_t = trans_sites(sites,sym)
+        sites_t = trans_sites(sites, sym)
         sites_th = tuple(sorted(sites_t))
         if sites_th not in Asites:
-            params = params_trans_ham(sites,False,None)
-            H_t = trans_mag_ham(H,sym,params)
+            params = params_trans_ham(sites, False, None)
+            H_t = trans_mag_ham(H, sym, params)
+            # trans_mag_ham with check_sym=False rotates the indices but leaves
+            # the slot order following sites_t; bring it in line with the key
+            H_t = permute_ham_slots(H_t, sort_perm(sites_t))
+            if debug:
+                print('sites:', sites, '-> transformed sites:', sites_t)
+                print('stored under key:', sites_th)
+                print('slot permutation applied:', sort_perm(sites_t))
             Asites[sites_th] = H_t
-
+ 
     return Asites
 
 def sym_mag_ham(sites,syms,T=None,s_opt=None):
