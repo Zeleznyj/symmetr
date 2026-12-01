@@ -222,7 +222,7 @@ def symmetrize_block(S0, stab, X, s_opt, onsager=False, n_op=None, sym_inds=None
     """
     if n_op is None:
         n_op = X.dim2 - len(S0)
-    if isinstance(X, NumTensor) and not getattr(s_opt, 'exp_sublat_reference', False):
+    if isinstance(X, NumTensor) and not getattr(s_opt, 'legacy', False):
         C, pivs = basis_to_rref(_solve_block_num(S0, stab, X, s_opt, onsager, n_op, sym_inds),
                                 s_opt.num_prec, s_opt.round_prec)
         return rref_to_numtensor(X, C, pivs)

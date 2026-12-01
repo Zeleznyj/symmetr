@@ -40,7 +40,8 @@ def def_symmetr_opt(opt):
                                    debug_time=opt['debug_time'],
                                    debug_Y=opt['debug_symY'],
                                    round_prec=opt['round_prec'],
-                                   numX=opt['numX'])
+                                   numX=opt['numX'],
+                                   legacy=opt.args.get('legacy_solver', False))
     return s_opt
 
 def get_tensor_class(opt):
@@ -536,7 +537,7 @@ def sym_res_exp_sublat(opt, printit=False, include_T=None):
         par_name = 'x{}_'.format(io + 1)
         # the default numerical path never uses the components of X, only its shape and
         # transformation rules, so it is created as a zero tensor (no N x N identity)
-        fast_num = opt['numX'] and not getattr(s_opt, 'exp_sublat_reference', False)
+        fast_num = opt['numX'] and not s_opt.legacy
         X = TensorClass(0 if fast_num else 's', 3, len(op_types), ind_types=op_contravar)
         X.def_trans(ind_trans=op_types, T_comp=T_comp)
         if G is not None:
@@ -559,6 +560,9 @@ def sym_res_exp_sublat(opt, printit=False, include_T=None):
                     Xb.name = par_name
                     blocks[S] = Xb.convert2tensor(opt['num_prec'])
                 else:
+                    # generated blocks carry float noise from the transformation (as in -p2)
+                    if opt['round_prec'] is not None:
+                        Xb.round(opt['round_prec'])
                     # symbolic mode: symmetrization relies on the default name 'x', rename afterwards
                     blocks[S] = _rename_free_params(Xb, X, par_name)
         if opt['debug_time']:

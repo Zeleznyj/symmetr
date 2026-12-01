@@ -1,4 +1,4 @@
-"""symmetrize.symmetr_nullspace must give the same result as symmetrize.symmetr.
+"""symmetrize.symmetr_nullspace must give the same result as symmetrize.symmetr_legacy.
 
 The ordinary (non-expansion) response tensors are symmetrized with both functions and the
 results are compared, including the choice of free parameters.
@@ -47,23 +47,30 @@ CASES = ['res j E -f CrMnSb/findsym_canted.in', 'res j E -f IrMn3/findsym.in', '
 def test_same_as_symmetr(cmd):
     opt, syms, Xs = _setup(cmd)
     s_opt = def_symmetr_opt(opt)
+    s_leg = def_symmetr_opt(opt)
+    s_leg.legacy = True
     for X in Xs:
-        old = sz.symmetrize_res(syms, _copy(X), -1, s_opt)
+        old = sz.symmetrize_res(syms, _copy(X), -1, s_leg)
+        # the default symmetr (wrapper) uses symmetr_nullspace
+        assert np.allclose(sz.symmetrize_res(syms, _copy(X), -1, s_opt).t, old.t, atol=1e-10)
         new = sz.symmetr_nullspace(syms, X, sz.trans_columns, None, s_opt)
         assert np.allclose(old.t, new.t, atol=1e-10)
         if determine_onsager(opt['op_types'], opt['op_lengths']):
-            old2 = sz.symmetrize_same_op(_copy(old), s_opt)
+            old2 = sz.symmetrize_same_op(_copy(old), s_leg)
+            # through the wrapper (symmetrize_same_op passes the permutation as a dict)
+            assert np.allclose(sz.symmetrize_same_op(_copy(old), s_opt).t, old2.t, atol=1e-10)
             new2 = sz.symmetr_nullspace(sz.same_op_perms(X), new, sz.trans_same_op_columns, None, s_opt)
             assert np.allclose(old2.t, new2.t, atol=1e-10)
         # symmetric and antisymmetric indices (as --sym-inds / --asym-inds)
         if X.dim2 == 3:
             for inds in [([(1, 2)], None, None, None), (None, [(1, 2)], None, None),
                          (None, None, [(1, 2)], None)]:
-                old3 = sz.symmetrize_sym_inds(_copy(old), *inds, s_opt=s_opt)
+                old3 = sz.symmetrize_sym_inds(_copy(old), *inds, s_opt=s_leg)
                 new3 = new
                 for perms, params in sz.sym_inds_constraints(X, *inds):
                     new3 = sz.symmetr_nullspace(perms, new3, sz.trans_sym_inds_columns, params, s_opt)
                 assert np.allclose(old3.t, new3.t, atol=1e-10)
+                assert np.allclose(sz.symmetrize_sym_inds(_copy(old), *inds, s_opt=s_opt).t, old3.t, atol=1e-10)
 
 
 def _random_sym():
@@ -107,7 +114,7 @@ def test_permutation_basis(sign):
         out = with_columns(X, sign * permute_index_slots(X.t, perm, 3))
         return out
 
-    old = sz.symmetr(perms, _copy(X), lambda X, p, params: with_columns(X, sign * permute_ham_slots(
+    old = sz.symmetr_legacy(perms, _copy(X), lambda X, p, params: with_columns(X, sign * permute_ham_slots(
         _copy(X), p).t), None, s_opt)
     B = sz.permutation_basis(X, [(p, sign) for p in perms])
     assert np.allclose(B.T @ B, np.eye(B.shape[1]))
@@ -115,3 +122,16 @@ def test_permutation_basis(sign):
     assert np.allclose(old.t, new.t, atol=1e-10)
     # fully symmetric rank 3: 10 components, fully antisymmetric: 1
     assert B.shape[1] == (10 if sign == 1 else 1)
+
+
+def test_padded_trans_func():
+    # a trans_func written for the N x N form (no columns_func) goes through the padding
+    opt, syms, Xs = _setup('res j E -f IrMn3/findsym.in')
+    s_opt = def_symmetr_opt(opt)
+    s_leg = def_symmetr_opt(opt)
+    s_leg.legacy = True
+    X = Xs[1]
+    f = lambda X, sym, params: X.transform(sym)
+    old = sz.symmetr(syms, _copy(X), f, None, s_leg)
+    new = sz.symmetr(syms, _copy(X), f, None, s_opt)
+    assert np.allclose(old.t, new.t, atol=1e-10)

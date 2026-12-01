@@ -181,6 +181,10 @@ def parse(clargs=None):
     parser_parent.add_argument('--noso-prec',dest='noso_prec',default=1e-3,type=float)
     parser_parent.add_argument('--noso-moment-zero',dest='noso_moment_zero',default=1e-3,type=float)
     parser_parent.add_argument('--noso-debug',dest='noso_debug',default=0,type=int)
+    parser_parent.add_argument('--legacy-solver',action='store_true',default=False,dest='legacy_solver',help=
+    'Use the original symmetrization algorithm (symmetrize.symmetr_legacy) also in the numerical mode. '
+    'By default the numerical mode uses symmetrize.symmetr_nullspace, which gives the same result but is '
+    'much faster for large tensors. The symbolic mode (--symbolic, --no-numX) always uses the original one.')
     parser_parent.add_argument('--ascii',action='store_const',const=True,default=False,
                                help='Disables Unicode and uses ASCII only.')
 

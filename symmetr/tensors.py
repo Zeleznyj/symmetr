@@ -1472,6 +1472,8 @@ def permute_inds_columns(X, perm, factor):
     co/contravariance changes are converted back with the metric, as in reverse_index.
     """
     rank = X.dim2
+    # perm can be a list or a dict {i: perm[i]} (symmetrize_same_op uses a dict)
+    perm = [perm[i] for i in range(rank)]
     # ind_T[i] = ind[perm[i]]  <=>  ind_T[perm_inv[j]] = ind[j]
     perm_inv = [0] * rank
     for i, p in enumerate(perm):
