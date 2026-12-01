@@ -20,11 +20,15 @@ from numpy.linalg import svd
 import mpmath   
 
 from .tensors import matrix, mat2ten, tensor2Y
+from .tensors import NumTensor as _NumTensor
+from .tensors import with_columns, transform_columns, permute_inds_columns
 from .fslib import transform_position
 from .conv_index import *
 
 __all__ = ['params_trans', 'symmetr_opt', 'symmetr', 'even_odd', 'symetrize_res', 'symmetrize_same_op',
-           'symmetrize_sym_inds', 'symmetr_AB']
+           'symmetrize_sym_inds', 'symmetr_AB', 'symmetr_legacy', 'symmetr_nullspace', 'nullspace_update', 'permutation_basis',
+           'basis_to_rref', 'rref_to_numtensor', 'numtensor_basis', 'trans_columns', 'trans_same_op_columns',
+           'trans_sym_inds_columns', 'same_op_perms', 'sym_inds_constraints']
 
 def num_rref(Y,prec=15):
 
@@ -161,7 +165,10 @@ class params_trans(object):
         self.sym_format = sym_format
 
 class SymmetrOpt(object):
-    def __init__(self,num_prec=None,debug=False,debug_time=False,debug_Y=False,round_prec=None,numX=False):
+    def __init__(self,num_prec=None,debug=False,debug_time=False,debug_Y=False,round_prec=None,numX=False,
+                 legacy=False):
+        # legacy: use symmetr_legacy (the original algorithm) also for NumTensor
+        self.legacy = legacy
         self.num_prec = num_prec
         self.debug = debug
         self.debug_time = debug_time
@@ -171,9 +178,58 @@ class SymmetrOpt(object):
 
 def symmetr(syms,X,trans_func,params,opt=None):
     """
-    This symmetrizes a tensor X given a list of symmetries and a transformation function.
+    Symmetrizes a tensor X given a list of symmetries and a transformation function.
 
-    This function should be quite general and is now used for all symmetrizing.
+    This is a wrapper that selects the algorithm:
+
+    - symmetr_nullspace (default) for NumTensor in the numerical mode (opt.numX). It works
+      on an orthonormal basis of the solution space and runs the Gaussian elimination only
+      once at the end. The result has the same form (and the same free parameters).
+    - symmetr_legacy, the original algorithm, for Tensor (symbolic or --no-numX), or when
+      opt.legacy is set (--legacy-solver).
+
+    Args:
+        syms: list of symmetry operations
+        X: tensor - must be a tensor class
+        trans_func: function that transforms the tensor X using symmetry sym:
+            X_trans = trans_func(X,sym,params). If trans_func returns None then the symmetry
+            operation is ignored. For symmetr_nullspace, X is passed with t of shape (N, r)
+            (one basis vector per column). If trans_func has an attribute columns_func, that
+            function is used instead (it must handle any number of columns); otherwise the
+            columns are padded to the usual N x N form before calling trans_func.
+        params: parameters to be sent to function trans_func
+
+    Returns:
+        X_trans: the symmetry restricted form of tensor X
+    """
+    if opt is None:
+        opt = SymmetrOpt()
+    if getattr(opt, 'legacy', False) or not isinstance(X, _NumTensor) or not opt.numX:
+        return symmetr_legacy(syms,X,trans_func,params,opt)
+    func = getattr(trans_func, 'columns_func', None)
+    if func is None:
+        func = _padded_trans_func(trans_func)
+    return symmetr_nullspace(syms,X,func,params,opt)
+
+def _padded_trans_func(trans_func):
+    """Lets a trans_func written for the N x N NumTensor form be used by symmetr_nullspace."""
+    def func(X,sym,params):
+        N = len(X.inds)
+        r = X.t.shape[1]
+        t = np.zeros((N, N))
+        t[:, :r] = X.t
+        X_t = trans_func(with_columns(X, t), sym, params)
+        if X_t is None:
+            return None
+        return with_columns(X_t, X_t.t[:, :r])
+    return func
+
+def symmetr_legacy(syms,X,trans_func,params,opt=None):
+    """
+    The original symmetrization algorithm (unchanged). symmetr calls it for Tensor and when
+    opt.legacy is set; otherwise symmetr uses symmetr_nullspace.
+
+    This symmetrizes a tensor X given a list of symmetries and a transformation function.
 
     Args:
         syms: list of symmetry operations
@@ -504,6 +560,7 @@ def symmetrize_res(symmetries,X,proj=-1,s_opt=None):
 
     def trans_func(X,sym,params):
         return X.transform(sym)
+    trans_func.columns_func = trans_columns
     X = symmetr(syms_sel,X,trans_func,None,s_opt)
 
     return X
@@ -538,8 +595,9 @@ def symmetrize_same_op(X,s_opt=None):
 
         return X_T
 
+    trans_func.columns_func = trans_same_op_columns
     X = symmetr(perms,X,trans_func,None,s_opt)
-        
+
     return X
 
 def symmetrize_sym_inds(X,sym_inds,asym_inds,T_sym_inds,T_asym_inds,s_opt=None):
@@ -570,6 +628,8 @@ def symmetrize_sym_inds(X,sym_inds,asym_inds,T_sym_inds,T_asym_inds,s_opt=None):
                 X_T.reverse_index(i)
 
         return X_T
+
+    trans_func.columns_func = trans_sym_inds_columns
 
     def get_perms(sym_inds):
         perms = []
@@ -634,3 +694,211 @@ def symmetr_AB(syms,X,atom1,atom2,round_prec=None):
         return X_trans
     else:
         return None
+
+
+# ===========================================================================
+# Null-space solver working on an orthonormal basis of the solution space.
+#
+# symmetr_nullspace imposes the same constraints as symmetr, X = trans_func(X, sym, params),
+# but instead of the N x N representation of NumTensor (N = dim1**dim2) it keeps a matrix
+# B (N x r) whose orthonormal columns span the current solution space. For each constraint
+# A it computes M = A B - B and replaces B by B V^T, where the rows of V span the null space
+# of M (from an SVD, with the same criterion |s| < num_prec as symmetr). B stays orthonormal.
+# Gaussian elimination (get_rref) is done only once, at the end, on the final basis. The
+# free parameters are then the pivot components, as in symmetr.
+#
+# symmetr itself is unchanged; this is a separate function.
+# ===========================================================================
+
+
+def nullspace_update(B, B_t, num_prec):
+    """Restricts the span of the orthonormal columns of B to the vectors invariant under the
+    linear map A whose images of the columns of B are the columns of B_t (B_t = A B).
+
+    Returns the new orthonormal basis B V^T, where the rows of V span the null space of
+    A B - B. Since B has at most as many columns as rows, the reduced SVD gives the full V.
+    """
+    if B.shape[1] == 0:
+        return B
+    _, S, Vh = svd(B_t - B, full_matrices=False)
+    null = Vh[np.abs(S) < num_prec, :]
+    return B @ null.T
+
+
+def permutation_basis(X, perms):
+    """Orthonormal basis of the tensors that satisfy X[ind_p] = sign * X[ind] for pure index
+    permutations, with ind_p[perm[i]] = ind[i].
+
+    Such constraints (e.g. symmetric or antisymmetric indices of the same type, or
+    permutations of slots carrying the same atomic site) need no SVD: the index tuples split
+    into classes under the permutations, and every class gives one basis vector (with the
+    relative signs), or none if the signs within the class are inconsistent.
+
+    Args:
+        X: NumTensor (only its shape is used)
+        perms: list of (perm, sign)
+    Returns:
+        numpy array (N, r)
+    """
+    inds = X.inds
+    row = {ind: i for i, ind in enumerate(inds)}
+    N = len(inds)
+    cls = [-1] * N
+    sgn = [0.] * N
+    columns = []
+    for start in range(N):
+        if cls[start] != -1:
+            continue
+        members = {start: 1.}
+        queue = [start]
+        consistent = True
+        while queue:
+            i = queue.pop()
+            ind = inds[i]
+            for perm, sign in perms:
+                ind_p = [0] * len(ind)
+                for a, b in enumerate(ind):
+                    ind_p[perm[a]] = b
+                j = row[tuple(ind_p)]
+                s = sign * members[i]
+                if j in members:
+                    if abs(members[j] - s) > 1e-12:
+                        consistent = False
+                else:
+                    members[j] = s
+                    queue.append(j)
+        for i in members:
+            cls[i] = len(columns)
+        if consistent:
+            columns.append(members)
+        else:
+            columns.append(None)
+    cols = [c for c in columns if c is not None]
+    B = np.zeros((N, len(cols)))
+    for c, members in enumerate(cols):
+        norm = np.sqrt(len(members))
+        for i, s in members.items():
+            B[i, c] = s / norm
+    return B
+
+
+def basis_to_rref(B, num_prec, round_prec=None):
+    """Free-parameter form of the space spanned by the columns of B.
+
+    Returns (C, pivs): component i is sum_j C[i, j] x_{pivs[j]}, where the free parameters
+    are the pivot components of the reduced row echelon form of B^T (as in symmetr).
+    """
+    if B.shape[1] == 0:
+        return np.zeros((B.shape[0], 0)), []
+    if num_prec is None:
+        num_prec = 1e-10
+    V2_rref, pivs = get_rref(np.ascontiguousarray(B.T), num_prec)
+    if len(pivs) != B.shape[1]:
+        raise Warning('Issue with rref of the solution space, results are likely to be wrong!!!')
+    C = np.ascontiguousarray(V2_rref.T)
+    if round_prec is not None:
+        C = np.round(C, round_prec)
+    return C, list(pivs)
+
+
+def rref_to_numtensor(X, C, pivs):
+    """NumTensor in the form returned by symmetr (column p = coefficients of x_p)."""
+    out = X.copy0()
+    out.t = np.zeros((len(X.inds), len(X.inds)))
+    for j, p in enumerate(pivs):
+        out.t[:, p] = C[:, j]
+    return out
+
+
+def numtensor_basis(X):
+    """Orthonormal basis of the column space of X.t."""
+    U, S, _ = svd(X.t, full_matrices=False)
+    return U[:, S > 1e-10]
+
+
+def symmetr_nullspace(syms, X, trans_func, params, opt=None, B0=None, return_basis=False):
+    """Symmetrizes a NumTensor; same constraints and same output form as symmetr.
+
+    Args:
+        syms: list of symmetry operations (or any objects understood by trans_func)
+        X (NumTensor): the tensor; gives the shape and transformation rules and, if B0 is
+            not given, the starting space (the column space of X.t)
+        trans_func: X_trans = trans_func(X_b, sym, params), where X_b is a NumTensor whose t
+            has the basis vectors as columns (shape (N, r)). It must transform every column
+            (see tensors.transform_columns, permute_inds_columns), or return None to skip sym.
+        params: passed to trans_func
+        opt (SymmetrOpt): num_prec, round_prec, debug_time are used
+        B0 (array, optional): orthonormal starting basis (N, r0), e.g. from permutation_basis
+        return_basis (bool): if True, return the orthonormal basis of the solution space
+            (N, r) instead of a NumTensor; this can be passed as B0 to a further call.
+    Returns:
+        NumTensor in the same form as returned by symmetr, or the basis.
+    """
+    if opt is None:
+        opt = SymmetrOpt()
+    if not isinstance(X, _NumTensor):
+        raise TypeError('symmetr_nullspace works with NumTensor only')
+    num_prec = opt.num_prec if opt.num_prec is not None else 1e-10
+    if B0 is not None:
+        B = B0
+    elif X.t.shape[0] == X.t.shape[1] and np.array_equal(X.t, np.eye(X.t.shape[0])):
+        B = np.eye(X.t.shape[0])  # unconstrained tensor, e.g. NumTensor('s', ...)
+    else:
+        B = numtensor_basis(X)
+    t0 = time.perf_counter()
+    for sym in syms:
+        if B.shape[1] == 0:
+            break
+        X_t = trans_func(with_columns(X, B), sym, params)
+        if X_t is None:
+            continue
+        B = nullspace_update(B, X_t.t, num_prec)
+    if opt.debug_time:
+        print('symmetr_nullspace: {} constraints, {} free parameters, {:.2f} s'.format(
+            len(syms), B.shape[1], time.perf_counter() - t0))
+    if return_basis:
+        return B
+    C, pivs = basis_to_rref(B, num_prec, opt.round_prec)
+    return rref_to_numtensor(X, C, pivs)
+
+
+def trans_columns(X, sym, params):
+    """trans_func for symmetr_nullspace equivalent to the one in symmetrize_res."""
+    return transform_columns(X, sym)
+
+
+def trans_same_op_columns(X, perm, params):
+    """trans_func for symmetr_nullspace equivalent to the one in symmetrize_same_op."""
+    return permute_inds_columns(X, perm, -X.T_comp)
+
+
+def trans_sym_inds_columns(X, perm, params):
+    """trans_func for symmetr_nullspace equivalent to the one in symmetrize_sym_inds."""
+    sign, T_trans = params
+    factor = sign * (X.T_comp if T_trans else 1)
+    return permute_inds_columns(X, perm, factor)
+
+
+def same_op_perms(X):
+    """The permutation used by symmetrize_same_op."""
+    perm = list(range(X.dim2))
+    perm[0], perm[1] = 1, 0
+    return [perm]
+
+
+def sym_inds_constraints(X, sym_inds, asym_inds, T_sym_inds, T_asym_inds):
+    """The (perms, params) pairs used by symmetrize_sym_inds, for trans_sym_inds_columns."""
+    def get_perms(inds):
+        perms = []
+        for si in inds:
+            perm = list(range(X.dim2))
+            perm[si[0]] = si[1]
+            perm[si[1]] = si[0]
+            perms.append(perm)
+        return perms
+    out = []
+    for inds, params in [(sym_inds, (1, False)), (asym_inds, (-1, False)),
+                         (T_sym_inds, (-1, True)), (T_asym_inds, (1, True))]:
+        if inds is not None:
+            out.append((get_perms(inds), params))
+    return out

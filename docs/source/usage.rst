@@ -73,6 +73,21 @@ up the computeation it is possible to utilize the flag :code:`--generators`. Thi
 utilize only those for the symmetrization since the generators are sufficient to determine the full symmetry. This provides a significant
 speedup for larger tensor, however, the scaling remains the same.
 
+:code:`--exp n --exp-sublat`
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Response mode only. Expands the response tensor to order *n* in the moments of all magnetic atoms of the input
+(sublattice-resolved expansion), which also works for non-collinear magnets. See
+:ref:`sublattice-expansions`.
+
+:code:`--legacy-solver`
+~~~~~~~~~~~~~~~~~~~~~~~
+
+By default the numerical mode uses a symmetrization algorithm that works on an orthonormal basis of the
+solution space (``symmetrize.symmetr_nullspace``). It gives the same result as the original algorithm but is much
+faster for large tensors. With :code:`--legacy-solver` the original algorithm (``symmetrize.symmetr_legacy``)
+is used instead, e.g. for comparison. The symbolic mode always uses the original algorithm.
+
 :code:`--latex`
 ~~~~~~~~~~~~~~~
 
