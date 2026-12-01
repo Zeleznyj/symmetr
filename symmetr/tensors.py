@@ -28,7 +28,9 @@ from .symmetry import create_T
 import prettytable
 from prettytable import PrettyTable
 
-__all__ = ['tensor2Y', 'GenericTensor', 'Tensor', 'NumTensor', 'matrix','makeinds', 'var_name_xyz', 'var_name']
+__all__ = ['tensor2Y', 'GenericTensor', 'Tensor', 'NumTensor', 'matrix','makeinds', 'var_name_xyz', 'var_name',
+           'apply_index_mats', 'permute_index_slots', 'with_columns', 'transform_matrices', 'transform_columns',
+           'convert_columns', 'permute_inds_columns']
 
 def get_float_vals():
     vals = [sympy.sqrt(2),sympy.sqrt(3),]
@@ -1366,3 +1368,123 @@ def mat2ten(mat):
                  out[i,j] = mat[i,j]
          return out
      
+
+
+# ---------------------------------------------------------------------------
+# Vectorised operations on the columns of a NumTensor.
+#
+# These do not change NumTensor itself. They operate on X.t of shape (N, r), N = dim1**dim2,
+# where every column is one tensor in flattened form (rows ordered as X.inds, i.e. the FIRST
+# index varies fastest). r can be smaller than N: this is used by
+# symmetrize.symmetr_nullspace, which works with a basis of the solution space instead of
+# the full N x N representation.
+# ---------------------------------------------------------------------------
+
+def _index_axis(l, rank):
+    """Axis of a C-order reshape (dim1,)*rank that corresponds to tensor index l."""
+    return rank - 1 - l
+
+
+def apply_index_mats(t, mats, dim1):
+    """Applies mats[l] (numpy array or None for identity) to index l of every column of t."""
+    rank = len(mats)
+    n_col = t.shape[1]
+    a = t.reshape((dim1,) * rank + (n_col,))
+    for l, M in enumerate(mats):
+        if M is None:
+            continue
+        ax = _index_axis(l, rank)
+        a = np.moveaxis(np.tensordot(M, a, axes=([1], [ax])), 0, ax)
+    return np.ascontiguousarray(a).reshape(dim1 ** rank, n_col)
+
+
+def permute_index_slots(t, perm, dim1):
+    """Index relabelling of every column of t: Y[ind_p] = X[ind] with ind_p[perm[i]] = ind[i]."""
+    rank = len(perm)
+    n_col = t.shape[1]
+    a = t.reshape((dim1,) * rank + (n_col,))
+    axes = [0] * (rank + 1)
+    for i in range(rank):
+        axes[_index_axis(perm[i], rank)] = _index_axis(i, rank)
+    axes[rank] = rank
+    return np.ascontiguousarray(np.transpose(a, axes)).reshape(dim1 ** rank, n_col)
+
+
+def with_columns(X, t):
+    """A shallow copy of the NumTensor X (same shape, rules and metric) whose t is replaced by t.
+
+    Unlike X.copy0() this does not allocate an N x N matrix.
+    """
+    out = copy.copy(X)
+    out.t = t
+    return out
+
+
+def transform_matrices(X, sym):
+    """The per-index matrices and the overall factor used by X.transform(sym)."""
+    mats = []
+    for i in range(X.dim2):
+        if X.trans_type == 1:
+            R = sym.get_R(X.ind_trans[i])
+        else:
+            R = sym.R
+        if X.is_contravar(i):
+            mats.append(np.array(R, dtype=float))
+        else:
+            mats.append(np.array(R.inv().T, dtype=float))
+    factor = 1.
+    if X.trans_type == 1:
+        if sym.has_T and X.T_comp == -1:
+            factor = -1.
+    else:
+        if sym.has_T and X.T_trans == -1:
+            factor *= -1.
+        if np.linalg.det(mats[0]) < 0 and X.P_trans == -1:
+            factor *= -1.
+    return mats, factor
+
+
+def transform_columns(X, sym):
+    """Same as NumTensor.transform(sym), but vectorised and for any number of columns."""
+    if X.trans_type is None:
+        raise Exception('To transform the tensor, the transformation rules must be defined')
+    if X.trans_type == 1 and X.permute_inds is not None and sym.has_T:
+        raise NotImplementedError('permute_inds is not supported by transform_columns')
+    mats, factor = transform_matrices(X, sym)
+    return with_columns(X, factor * apply_index_mats(X.t, mats, X.dim1))
+
+
+def convert_columns(X, T):
+    """Same as NumTensor.convert(T, in_place=False), but vectorised and for any number of columns."""
+    mat1 = np.array(T, dtype=float)
+    mat2 = np.array(T.inv().T, dtype=float)
+    mats = [mat1 if X.is_contravar(l) else mat2 for l in range(X.dim2)]
+    out = with_columns(X, apply_index_mats(X.t, mats, X.dim1))
+    if X.G is not None:
+        out.G = T * X.G * T.T
+        out.Gi = T.T.inv() * X.Gi * T.inv()
+    return out
+
+
+def permute_inds_columns(X, perm, factor):
+    """The index permutation used by symmetrize_same_op and symmetrize_sym_inds, vectorised:
+    X_T[ind_T] = factor * X[ind] with ind_T[i] = ind[perm[i]]; indices whose
+    co/contravariance changes are converted back with the metric, as in reverse_index.
+    """
+    rank = X.dim2
+    # ind_T[i] = ind[perm[i]]  <=>  ind_T[perm_inv[j]] = ind[j]
+    perm_inv = [0] * rank
+    for i, p in enumerate(perm):
+        perm_inv[p] = i
+    t = factor * permute_index_slots(X.t, perm_inv, X.dim1)
+    ind_types_T = [X.ind_types[perm[i]] for i in range(rank)]
+    mats = [None] * rank
+    for i in range(rank):
+        if ind_types_T[i] != X.ind_types[i]:
+            Gt = X.Gi if ind_types_T[i] == 1 else X.G
+            if Gt is None:
+                raise Exception('Metric tensor not defined')
+            mats[i] = np.array(Gt, dtype=float)
+    if any(M is not None for M in mats):
+        t = apply_index_mats(t, mats, X.dim1)
+    return with_columns(X, t)

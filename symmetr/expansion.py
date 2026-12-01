@@ -32,13 +32,15 @@ from __future__ import print_function
 from __future__ import absolute_import
 
 import itertools
-import time
 
 import numpy as np
 import sympy
 
-from .tensors import Tensor, NumTensor
-from .symmetrize import symmetr, symmetrize_same_op, symmetrize_sym_inds, get_rref
+from .tensors import (Tensor, NumTensor, with_columns, transform_columns, convert_columns,
+                      permute_index_slots)
+from .symmetrize import (symmetr, symmetrize_same_op, symmetrize_sym_inds, symmetr_nullspace,
+                         permutation_basis, basis_to_rref, rref_to_numtensor, same_op_perms,
+                         sym_inds_constraints, trans_same_op_columns, trans_sym_inds_columns)
 from .sites import sort_perm, find_perms, permute_ham_slots
 
 __all__ = ['site_multisets', 'apply_perm', 'orbits', 'stabilizer', 'canon_slots', 'transform_block',
@@ -100,102 +102,21 @@ def stabilizer(S0, syms):
 
 
 # ---------------------------------------------------------------------------
-# numerical kernels for NumTensor
+# transformations that work for both Tensor and NumTensor
 # ---------------------------------------------------------------------------
-# NumTensor stores its components as rows of X.t (columns are the free parameters).
-# The rows follow tensors.makeinds, in which the FIRST index varies fastest. Reshaping a
-# row vector of length 3**rank in C order therefore gives an array whose axis rank-1-l
-# corresponds to tensor index l.
-
-def _axis(l, rank):
-    return rank - 1 - l
-
-
-def _num_apply_mats(t, mats, dim1):
-    """Applies mats[l] to index l of every column of t (shape (dim1**rank, n_free))."""
-    rank = len(mats)
-    n_free = t.shape[1]
-    a = t.reshape((dim1,) * rank + (n_free,))
-    for l, M in enumerate(mats):
-        if M is None:
-            continue
-        ax = _axis(l, rank)
-        a = np.tensordot(M, a, axes=([1], [ax]))
-        a = np.moveaxis(a, 0, ax)
-    return np.ascontiguousarray(a).reshape(dim1 ** rank, n_free)
-
-
-def _num_permute_slots(t, perm, dim1):
-    """Y[ind_p] = X[ind] with ind_p[perm[i]] = ind[i], for every column of t."""
-    rank = len(perm)
-    n_free = t.shape[1]
-    a = t.reshape((dim1,) * rank + (n_free,))
-    axes = [0] * (rank + 1)
-    for i in range(rank):
-        axes[_axis(perm[i], rank)] = _axis(i, rank)
-    axes[rank] = rank
-    return np.ascontiguousarray(np.transpose(a, axes)).reshape(dim1 ** rank, n_free)
-
-
-def _num_copy(X):
-    """A deep copy of a NumTensor (NumTensor.copy shares the underlying array)."""
-    out = X.copy0()
-    out.t = X.t.copy()
-    return out
-
-
-def _trans_mats(X, sym):
-    """The per-index matrices (as numpy arrays) and the overall T factor for X.transform(sym)."""
-    mats = []
-    for i in range(X.dim2):
-        if X.trans_type == 1:
-            R = sym.get_R(X.ind_trans[i])
-        else:
-            R = sym.R
-        if X.is_contravar(i):
-            mats.append(np.array(R, dtype=float))
-        else:
-            mats.append(np.array(R.inv().T, dtype=float))
-    factor = 1.
-    if X.trans_type == 1:
-        if sym.has_T and X.T_comp == -1:
-            factor = -1.
-    else:
-        if sym.has_T and X.T_trans == -1:
-            factor *= -1.
-        if np.linalg.det(mats[0]) < 0 and X.P_trans == -1:
-            factor *= -1.
-    return mats, factor
-
 
 def transform_tensor(X, sym):
-    """Same as X.transform(sym), but vectorised for NumTensor."""
-    if not isinstance(X, NumTensor):
-        return X.transform(sym)
-    if X.trans_type is None:
-        raise Exception('To transform the tensor, the transformation rules must be defined')
-    if X.trans_type == 1 and X.permute_inds is not None and sym.has_T:
-        # rare case, keep the reference implementation
-        return X.transform(sym)
-    mats, factor = _trans_mats(X, sym)
-    out = X.copy0()
-    out.t = factor * _num_apply_mats(X.t, mats, X.dim1)
-    return out
+    """X.transform(sym); vectorised (tensors.transform_columns) for NumTensor."""
+    if isinstance(X, NumTensor):
+        return transform_columns(X, sym)
+    return X.transform(sym)
 
 
 def convert_tensor(X, T):
-    """Same as X.convert(T, in_place=False), but vectorised for NumTensor."""
-    if not isinstance(X, NumTensor):
-        return X.convert(T, in_place=False)
-    mat1 = np.array(T, dtype=float)
-    mat2 = np.array(T.inv().T, dtype=float)
-    mats = [mat1 if X.is_contravar(l) else mat2 for l in range(X.dim2)]
-    out = X.copy0()
-    out.t = _num_apply_mats(X.t, mats, X.dim1)
-    if X.G is not None:
-        out.G = T * X.G * T.T
-        out.Gi = T.T.inv() * X.Gi * T.inv()
-    return out
+    """X.convert(T, in_place=False); vectorised (tensors.convert_columns) for NumTensor."""
+    if isinstance(X, NumTensor):
+        return convert_columns(X, T)
+    return X.convert(T, in_place=False)
 
 
 def permute_slots(X, perm):
@@ -203,9 +124,7 @@ def permute_slots(X, perm):
     if list(perm) == list(range(len(perm))):
         return X
     if isinstance(X, NumTensor):
-        out = X.copy0()
-        out.t = _num_permute_slots(X.t, perm, X.dim1)
-        return out
+        return with_columns(X, permute_index_slots(X.t, perm, X.dim1))
     return permute_ham_slots(X, perm)
 
 
@@ -248,6 +167,7 @@ def _trans_transposition(X, perm, params):
 
 
 def _trans_stab(X, sym, params):
+    """trans_func for symmetr / symmetr_nullspace: X -> canon(sym . X) for a stabilizer op of S0."""
     S0, n_op = params
     S_t, X_t = transform_block(X, sym, S0, n_op)
     if S_t != tuple(S0):
@@ -255,141 +175,29 @@ def _trans_stab(X, sym, params):
     return X_t
 
 
-def _slot_symmetric_basis(X, S0, n_op):
-    """Orthonormal basis (columns) of the components of X that are symmetric under
-    permutations of spin slots carrying the same site. Returns an array (N, r)."""
-    groups = {}
-    for i, s in enumerate(S0):
-        groups.setdefault(s, []).append(n_op + i)
-    groups = [groups[s] for s in sorted(groups)]
-    cols = {}
-    rows = []
-    col_of_row = []
-    for row, ind in enumerate(X.inds):
-        key = tuple(ind[:n_op]) + tuple(tuple(sorted(ind[p] for p in g)) for g in groups)
-        if key not in cols:
-            cols[key] = len(cols)
-        rows.append(row)
-        col_of_row.append(cols[key])
-    B = np.zeros((len(X.inds), len(cols)))
-    B[rows, col_of_row] = 1.
-    B /= np.linalg.norm(B, axis=0)
-    return B
-
-
-def _num_onsager(X, B):
-    """symmetrize.symmetrize_same_op's transformation, applied to the columns of B."""
-    rank = X.dim2
-    perm = list(range(rank))
-    perm[0], perm[1] = 1, 0
-    BT = -X.T_comp * _num_permute_slots(B, perm, X.dim1)
-    ind_types_T = [X.ind_types[perm[i]] for i in range(rank)]
-    mats = [None] * rank
-    for i in range(rank):
-        if ind_types_T[i] != X.ind_types[i]:
-            Gt = X.Gi if ind_types_T[i] == 1 else X.G
-            if Gt is None:
-                raise Exception('Metric tensor not defined')
-            mats[i] = np.array(Gt, dtype=float)
-    if any(M is not None for M in mats):
-        BT = _num_apply_mats(BT, mats, X.dim1)
-    return BT
-
-
-def _nullspace_update(B, B_t, num_prec):
-    """Restricts the span of the orthonormal columns of B to vectors invariant under the
-    linear map whose images of the columns of B are B_t."""
-    if B.shape[1] == 0:
-        return B
-    M = B_t - B
-    # B has at most as many columns as rows, so the reduced SVD gives the full Vh
-    _, S, Vh = np.linalg.svd(M, full_matrices=False)
-    null = Vh[np.abs(S) < num_prec, :]
-    return B @ null.T
-
-
-def _basis_to_rref(B, s_opt):
-    """Free-parameter form of the solution space spanned by the columns of B.
-
-    Returns (C, pivs): component i of the tensor is sum_j C[i, j] x_{pivs[j]}, i.e. the free
-    parameters are the pivot components of the reduced row echelon form of B^T, exactly as
-    in symmetrize.symmetr. C is rounded to s_opt.round_prec like the result of symmetr.
-    """
-    if B.shape[1] == 0:
-        return np.zeros((B.shape[0], 0)), []
-    num_prec = s_opt.num_prec if s_opt.num_prec is not None else 1e-10
-    V2_rref, pivs = get_rref(np.ascontiguousarray(B.T), num_prec)
-    if len(pivs) != B.shape[1]:
-        raise Warning('Issue with rref of the solution space, results are likely to be wrong!!!')
-    C = np.ascontiguousarray(V2_rref.T)
-    if s_opt.round_prec is not None:
-        C = np.round(C, s_opt.round_prec)
-    return C, list(pivs)
-
-
-def _rref_to_numtensor(X, C, pivs):
-    out = X.copy0()
-    out.t = np.zeros((len(X.inds), len(X.inds)))
-    for j, p in enumerate(pivs):
-        out.t[:, p] = C[:, j]
-    return out
-
-
-def _basis_to_numtensor(X, B, s_opt):
-    """Converts the basis B of the solution space to the NumTensor form used by symmetrize.symmetr."""
-    C, pivs = _basis_to_rref(B, s_opt)
-    return _rref_to_numtensor(X, C, pivs)
-
-
-def _numtensor_to_basis(X):
-    """Orthonormal basis of the column space of X.t."""
-    U, S, _ = np.linalg.svd(X.t, full_matrices=False)
-    return U[:, S > 1e-10]
-
-
 def _solve_block_num(S0, stab, X, s_opt, onsager, n_op, sym_inds):
-    """Fast path of symmetrize_block for NumTensor.
+    """Orthonormal basis of the solution space of the block X^(S0) (NumTensor mode).
 
-    Works on an orthonormal basis of the solution space instead of the full
-    N x N representation used by symmetrize.symmetr: the slot-symmetric subspace is
-    built directly, and every further constraint X = A X is imposed by a nullspace
-    computation on that (much smaller) basis. The result is returned in the same form
-    (and with the same choice of free parameters) as symmetrize.symmetr would give.
+    Uses symmetrize.symmetr_nullspace for every step. The slot symmetry is a pure index
+    permutation, so it gives the starting basis directly (symmetrize.permutation_basis).
     """
-    num_prec = s_opt.num_prec if s_opt.num_prec is not None else 1e-10
-    debug_time = s_opt.debug_time
-    t0 = time.perf_counter()
-    B = _slot_symmetric_basis(X, S0, n_op)
-    if debug_time:
+    B = permutation_basis(X, [(_transposition(X.dim2, a, b), 1) for (a, b) in same_site_perms(S0, n_op)])
+    if s_opt.debug_time:
         print('  slot symmetry: {} -> {} unknowns'.format(len(X.inds), B.shape[1]))
     if onsager:
-        B = _nullspace_update(B, _num_onsager(X, B), num_prec)
-        if debug_time:
-            print('  Onsager: {} unknowns'.format(B.shape[1]))
+        B = symmetr_nullspace(same_op_perms(X), X, trans_same_op_columns, None, s_opt, B0=B,
+                              return_basis=True)
     if sym_inds is not None:
-        Xt = _basis_to_numtensor(X, B, s_opt)
-        Xt = symmetrize_sym_inds(Xt, sym_inds[0], sym_inds[1], sym_inds[2], sym_inds[3], s_opt)
-        B = _numtensor_to_basis(Xt)
-    mats_cache = []
-    for sym in stab:
-        S_img = apply_perm(S0, sym)
-        if tuple(sorted(S_img)) != tuple(S0):
-            raise Exception('Operation is not in the stabilizer of {}'.format(S0))
-        mats, factor = _trans_mats(X, sym)
-        B_t = factor * _num_apply_mats(B, mats, X.dim1)
-        perm = list(range(n_op)) + [n_op + p for p in sort_perm(S_img)]
-        B_t = _num_permute_slots(B_t, perm, X.dim1)
-        B = _nullspace_update(B, B_t, num_prec)
-        if B.shape[1] == 0:
-            break
-    if debug_time:
-        print('  stabilizer ({} ops): {} free parameters, {:.2f} s'.format(
-            len(stab), B.shape[1], time.perf_counter() - t0))
+        for perms, params in sym_inds_constraints(X, *sym_inds):
+            B = symmetr_nullspace(perms, X, trans_sym_inds_columns, params, s_opt, B0=B, return_basis=True)
+    B = symmetr_nullspace(stab, X, _trans_stab, (tuple(S0), n_op), s_opt, B0=B, return_basis=True)
     return B
 
 
-def _symmetrize_block_num(S0, stab, X, s_opt, onsager, n_op, sym_inds):
-    return _basis_to_numtensor(X, _solve_block_num(S0, stab, X, s_opt, onsager, n_op, sym_inds), s_opt)
+def _transposition(rank, a, b):
+    p = list(range(rank))
+    p[a], p[b] = b, a
+    return p
 
 
 def symmetrize_block(S0, stab, X, s_opt, onsager=False, n_op=None, sym_inds=None):
@@ -397,10 +205,10 @@ def symmetrize_block(S0, stab, X, s_opt, onsager=False, n_op=None, sym_inds=None
 
     The order is: slot symmetry (cheap, reduces the number of unknowns), Onsager
     relations, optional symmetric/antisymmetric response indices and finally the
-    stabilizer. For Tensor all steps use symmetrize.symmetr. For NumTensor (the
-    default numerical mode) the same constraints are imposed on an orthonormal basis
-    of the solution space (see _symmetrize_block_num), which is much faster at high
-    rank; the result has the same form as from symmetrize.symmetr.
+    stabilizer. For NumTensor (the default numerical mode) all steps use
+    symmetrize.symmetr_nullspace; the slot symmetry gives its starting basis
+    (symmetrize.permutation_basis). For Tensor (symbolic mode) all steps use
+    symmetrize.symmetr. Both give the result in the same form.
 
     Args:
         S0 (tuple): the sites of the spin slots
@@ -415,9 +223,11 @@ def symmetrize_block(S0, stab, X, s_opt, onsager=False, n_op=None, sym_inds=None
     if n_op is None:
         n_op = X.dim2 - len(S0)
     if isinstance(X, NumTensor) and not getattr(s_opt, 'exp_sublat_reference', False):
-        return _symmetrize_block_num(S0, stab, X, s_opt, onsager, n_op, sym_inds)
+        C, pivs = basis_to_rref(_solve_block_num(S0, stab, X, s_opt, onsager, n_op, sym_inds),
+                                s_opt.num_prec, s_opt.round_prec)
+        return rref_to_numtensor(X, C, pivs)
     if isinstance(X, NumTensor):
-        X = _num_copy(X)
+        X = with_columns(X, X.t.copy())
     perms = same_site_perms(S0, n_op)
     if len(perms) > 0:
         X = symmetr(perms, X, _trans_transposition, None, s_opt)
@@ -445,15 +255,6 @@ def generate_orbit(X0, S0, members, n_op):
         assert S_t == tuple(S), (S_t, S)
         blocks[tuple(S)] = X_t
     return blocks
-
-
-def _transform_columns(X, C, sym, S, n_op):
-    """canon(sym . X) for the tensor whose components are the columns of C (see transform_block)."""
-    S_img = apply_perm(S, sym)
-    mats, factor = _trans_mats(X, sym)
-    C_t = factor * _num_apply_mats(C, mats, X.dim1)
-    perm = list(range(n_op)) + [n_op + p for p in sort_perm(S_img)]
-    return tuple(sorted(S_img)), _num_permute_slots(C_t, perm, X.dim1)
 
 
 def _columns_to_tensor(X, C, pivs, name, num_prec):
@@ -506,19 +307,18 @@ def sublat_blocks_num(S0, members, stab, X, s_opt, onsager=False, n_op=None, sym
     if n_op is None:
         n_op = X.dim2 - len(S0)
     B = _solve_block_num(S0, stab, X, s_opt, onsager, n_op, sym_inds)
-    C0, pivs = _basis_to_rref(B, s_opt)
+    C0, pivs = basis_to_rref(B, s_opt.num_prec, s_opt.round_prec)
+    X0 = with_columns(X, C0)
     blocks = {}
     for S, g in members.items():
         if tuple(S) == tuple(S0):
-            C = C0
+            Xb = X0
         else:
-            S_t, C = _transform_columns(X, C0, g, S0, n_op)
+            S_t, Xb = transform_block(X0, g, S0, n_op)
             assert S_t == tuple(S), (S_t, S)
         if T is not None:
-            mat1 = np.array(T, dtype=float)
-            mat2 = np.array(T.inv().T, dtype=float)
-            C = _num_apply_mats(C, [mat1 if X.is_contravar(l) else mat2 for l in range(X.dim2)], X.dim1)
-        blocks[tuple(S)] = _columns_to_tensor(X, C, pivs, name, s_opt.num_prec)
+            Xb = convert_columns(Xb, T)
+        blocks[tuple(S)] = _columns_to_tensor(X, Xb.t, pivs, name, s_opt.num_prec)
     return blocks
 
 
