@@ -84,6 +84,9 @@ Other flags relevant for the response mode:
        
    Note that in this case only one tensor is returned, since each term in the expansion corresponds to either T-even or T-odd component.
 
+- ``--exp n --exp-sublat`` - expansion of order *n* in the moments of the individual magnetic sublattices, see
+  :ref:`sublattice-expansions` below. Works also for non-collinear systems.
+
 - ``-e`` - this will return symmetry of all magnetic configurations related by symmetry. This corresponds to different magnetic domains.
 - ``-p a`` - this will turn on projection on a specific atom, specified by integer *a*. What this means specifically is that when an atom is chosen, only symmetries that keep this atom invariant will be considered. This is useful for the spin-orbit torque. For example, to detemrine the effective magnetic field corresponding to the spin-orbit torque acting on site 1:
 
@@ -97,6 +100,110 @@ Other flags relevant for the response mode:
 
 
 - ``-p2 a2`` - this can only be used together with -p a. If a symmetry is found that connects atoms *a* and *a2* it will als return the projected tensor transformed to atom 2. Note in this case the independent variables :math:`x_{ij}` for the tensors project on *a* and *a2* are the same.
+
+.. _sublattice-expansions:
+
+Sublattice-resolved expansions
+------------------------------
+
+With ``--exp n --exp-sublat`` the response tensor is expanded in powers of the moments
+:math:`\mathbf{m}_s` of the individual magnetic atoms (sublattices) instead of a single order parameter:
+
+.. math::
+
+   \chi_I(\mathbf{m}) = \sum_{S = (s_1 \le \dots \le s_n)} X^{(S)}_{I a_1 \dots a_n}\, m_{s_1 a_1} \cdots m_{s_n a_n}.
+
+Here :math:`I` are the indices of the response tensor, :math:`a_i` are Cartesian components and :math:`S` runs over
+all multisets of *n* magnetic atoms. This works for arbitrary, also non-collinear, magnetic structures, and order
+parameters such as :math:`\mathbf{M} = \mathbf{m}_1 + \mathbf{m}_2` and :math:`\mathbf{L} = \mathbf{m}_1 - \mathbf{m}_2`
+can be substituted afterwards (see below).
+
+- The expansion variables are **all magnetic atoms** of the input, i.e. all atoms with a nonzero moment. The
+  directions of the moments are ignored: the moments only mark which atoms are magnetic. All atoms of a Wyckoff
+  orbit must be marked, otherwise the program stops with an error.
+- The symmetry used is the nonmagnetic space group. Blocks :math:`X^{(S)}` for multisets :math:`S` related by
+  symmetry are generated from one representative, so only the representatives are symmetrized.
+- Every translated copy of an atom is assumed to carry the same moment. If you need sublattices that differ by a
+  lattice translation, use a supercell as the input; the translations relating them are taken into account.
+- The Onsager relations are applied as in the other modes. For ``j E`` this means that terms of odd order are
+  antisymmetric and terms of even order symmetric in the two indices.
+- ``-p`` (projection) can be used; ``--noso``, ``--equiv``, ``-p2``, ``--syms``, ``--T-sym-inds`` and
+  ``--T-asym-inds`` cannot.
+- ``--exp n`` without ``--exp-sublat`` keeps its previous meaning (expansion in a single order parameter of a
+  collinear magnet). For more than two sublattices the two are not equivalent: the sublattice-resolved expansion
+  of a given order can be more constrained than the collinear one evaluated at :math:`\mathbf{m}_s = \sigma_s \mathbf{n}`.
+- The output is exact (e.g. :math:`\sqrt{3}`) in the default Cartesian coordinate system. With ``--transform-result``
+  or ``--basis`` the coefficients may be floats rounded to ``--num-prec``.
+
+Example: CrMnSb (NiAs structure, Cr on 2a, Sb on 2c). Only the Cr moments matter for which atoms are magnetic:
+
+.. code-block:: none
+
+    CrMnSb
+    0.00001
+    2
+    4.1 4.1 5.4 90 90 120
+    2
+    P
+    4
+    Cr Cr Sb Sb
+    magnetic
+    0 0 0     1 0 0
+    0 0 0.5   1 0 0
+    0.333333 0.666667 0.25 0 0 0
+    0.666667 0.333333 0.75 0 0 0
+
+.. code-block:: none
+
+    symmetr res j E -f CrMnSb.in --exp 1 --exp-sublat
+
+gives one polynomial per tensor component (only some shown):
+
+.. code-block:: none
+
+    Sublattice-resolved expansion, order 1, magnetic sites [1, 2].
+    Orbits of site multisets (representative: members):
+      (1,): [(1,), (2,)]
+    xx:
+    0
+    xy:
+    -m_1z⋅x₁ ₁₀₂ - m_2z⋅x₁ ₁₀₂
+    xz:
+    m_1y⋅x₁ ₂₁₀ + m_2y⋅x₁ ₂₁₀
+    ...
+
+The moments are denoted ``m_1x, m_1y, ...`` (atom number, component). The free parameters are named
+``x<orbit>_<component>``, e.g. ``x1_102``; parameters belonging to different orbits are independent.
+The Hall component :math:`(\chi_{xy} - \chi_{yx})/2` is thus proportional to :math:`M_z` at first order. Use
+``--latex`` to also print the polynomials in LaTeX.
+
+The computational cost grows as :math:`3^{\text{rank}}`; for CrMnSb the fifth order (rank 7) takes a few seconds.
+``--debug time`` prints the time spent on each orbit.
+
+Python interface and order parameters
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: python
+
+    from symmetr import parse, sym_res
+    from symmetr.expansion import op_substitution
+
+    res = sym_res(parse('res j E -f CrMnSb.in --exp 3 --exp-sublat'))
+    res.blocks        # {(1, 1, 1): Tensor, (1, 1, 2): Tensor, ...}, slot order follows the key
+    res.sites         # [1, 2]
+    res.order         # 3
+    res.free_symbols  # the free parameters
+
+    chi = res.to_sympy()   # 3x3 sympy Matrix, entries are polynomials in m_1x, m_1y, ...
+
+    # order parameters M = m_1 + m_2, L = m_1 - m_2
+    sub = op_substitution({'M': {1: 1, 2: 1}, 'L': {1: 1, 2: -1}})
+    chi_ML = chi.subs(sub)            # polynomials in M_x, ..., L_z
+    hall_z = (chi_ML[0, 1] - chi_ML[1, 0]) / 2
+
+``op_substitution`` raises an error if the definition of the order parameters is not invertible. At third order
+the Hall component of CrMnSb contains 7 independent invariants, e.g. :math:`M_z(M_x^2+M_y^2)`, :math:`M_z L_z^2`
+and :math:`L_x(L_x^2 - 3L_y^2)`.
 
 .. toctree::
    :maxdepth: 1

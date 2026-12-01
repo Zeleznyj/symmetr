@@ -19,13 +19,15 @@ from . import find_eq
 from . import symT
 from . import mham
 from . import groups
-from .tensors import Tensor,matrix,NumTensor
+from .tensors import Tensor,matrix,NumTensor,var_name
 from . import symmetry
+from . import expansion
+from .input import InputError
 
 import sympy
 from sympy import sympify as spf
 
-__all__ = ['def_symmetr_opt', 'sym_res_nonexp', 'sym_res_exp', 'sym_res', 'sym_mham']
+__all__ = ['def_symmetr_opt', 'sym_res_nonexp', 'sym_res_exp', 'sym_res_exp_sublat', 'sym_res', 'sym_mham']
 
 #this finds the location of the main.py file and ads this location to the path where modules are searched
 #this way the modules have to be present only in the install directory and not in the run directory
@@ -373,6 +375,205 @@ def sym_res_exp(opt,printit=False):
         return Xm, Xm_2
     return Xm
 
+def get_magnetic_sites(mags, prec=1e-5):
+    """1-based indices of the atoms with a nonzero moment in the input."""
+    return [i + 1 for i, mag in enumerate(mags) if mag.norm() > prec]
+
+def check_magnetic_sites(sites, syms):
+    """Checks pitfall P3: every magnetic site has an image under every operation and the
+    set of magnetic sites is closed under the group."""
+    site_set = set(sites)
+    for sym in syms:
+        if sym.permutations is None:
+            raise InputError('The symmetry operations carry no atom permutations, '
+                             'the sublattice-resolved expansion needs a findsym input.')
+        for s in sites:
+            if s not in sym.permutations:
+                raise InputError('Magnetic atom {} has no image under a symmetry operation.'.format(s))
+            if sym.permutations[s] not in site_set:
+                raise InputError(
+                    'Atom {} is magnetic but its symmetry-equivalent atom {} is not. Mark all atoms of a '
+                    'Wyckoff orbit as magnetic (only the presence of a moment matters, not its direction).'.format(
+                        s, sym.permutations[s]))
+
+def _check_translations(opt, syms, sites):
+    """Pitfall P4. If the input cell is larger than the cell findsym uses, the pure lattice
+    translations that permute the magnetic sites have to be among the operations
+    (symT._expand_perms adds them). Warn if a magnetic site is not reached from its
+    translated copies, which would mean the result is more general than it should be."""
+    lines = fslib.run_fs_nonmag(opt['inp'])
+    n_input = fslib.r_n_atoms(lines)
+    if n_input is None:
+        return
+    syms_fs = fslib.r_sym(lines)
+    if len(syms_fs) == 0:
+        return
+    perms0 = symmetry.findsym2sym(syms_fs[0]).permutations
+    n_conv = len(perms0) if perms0 is not None else None
+    if n_conv is not None and n_input > n_conv:
+        n_trans = sum(1 for sym in syms if (not sym.has_T) and sym.R == sympy.eye(3)
+                      and any(sym.permutations[s] != s for s in sites))
+        if n_trans == 0:
+            print('WARNING: the input cell has more atoms than the findsym cell, but no pure translation '
+                  'permuting the magnetic sites was found. The result may be more general than allowed '
+                  'by symmetry.')
+        else:
+            print('Input cell is a supercell: using {} pure lattice translation(s) permuting the '
+                  'magnetic sites.'.format(n_trans))
+
+def _rename_free_params(Xb, X_ref, name):
+    """Renames the symbols X_ref.x[ind] (default name x) in Xb to name + index."""
+    sub = {X_ref.x[ind]: sympy.Symbol(var_name(name, ind, X_ref.dim1)) for ind in X_ref}
+    out = Xb.copy()
+    for ind in out:
+        if isinstance(out[ind], sympy.Basic):
+            out[ind] = out[ind].xreplace(sub)
+    return out
+
+def sym_res_exp_sublat(opt, printit=False, include_T=None):
+    """Sublattice-resolved expansion of a response tensor (--exp k --exp-sublat).
+
+    Expands the response tensor in the order-k products of the moments of all magnetic
+    atoms of the input. See symmetr.expansion for the method.
+
+    Args:
+        opt (class options): the input options
+        printit (optional[boolean]): if true this prints the output
+        include_T (optional[boolean]): if true, the time-reversed operations of the
+            nonmagnetic group are used as well. With the chosen T_comp convention they give
+            no new constraints, so by default they are dropped. Defaults to whether
+            'exp_sublat_T' is in --debug.
+
+    Returns:
+        expansion.SublatExpansion
+    """
+    if opt['inp'] is None:
+        raise InputError('--exp-sublat requires a findsym input file.')
+    if include_T is None:
+        include_T = 'exp_sublat_T' in opt['debug']
+
+    k = opt['exp']
+    T = symT.get_T(opt, nonmag=True)
+
+    # P1: orbits and stabilizers are computed from the full list of operations, so the
+    # reduction to generators is switched off when the operations are read
+    simplify_syms = opt['simplify_syms']
+    opt['simplify_syms'] = False
+    try:
+        syms_all = symT.get_syms_nonmag(opt)
+    finally:
+        opt['simplify_syms'] = simplify_syms
+    if opt['remove_P'] or opt['remove_T']:
+        print('WARNING: --remove-P and --remove-T are ignored with --exp-sublat.')
+
+    mags = symT.get_mags(opt['inp'])
+    sites = get_magnetic_sites(mags)
+    if len(sites) == 0:
+        raise InputError('--exp-sublat: the input has no magnetic atoms (all moments are zero). '
+                         'Give a nonzero moment to every atom that should be an expansion variable.')
+
+    check_magnetic_sites(sites, syms_all)
+    _check_translations(opt, syms_all, sites)
+
+    if not opt['transform_result']:
+        for sym in syms_all:
+            sym.convert(T, in_place=True)
+
+    # P8: with the T_comp convention below, g and gT give the same constraints
+    if include_T:
+        syms = syms_all
+    else:
+        syms = [sym for sym in syms_all if not sym.has_T]
+
+    # projection: only operations that keep the atom in place
+    if opt['atom'] != -1:
+        syms = [sym for sym in syms if sym.permutations[opt['atom']] == opt['atom']]
+
+    n_op = opt['op_lengths'][0] + opt['op_lengths'][1]
+    op_contravar = (1,)*opt['op_lengths'][0] + (-1,)*opt['op_lengths'][1] + (-1,) * k
+    op_types = opt['op_types'] + ['s'] * k
+    TensorClass = get_tensor_class(opt)
+
+    # T_comp such that pure T acts trivially on the block
+    T_comp = 1
+    T_op = symmetry.create_T()
+    for i, t in enumerate(op_types):
+        R = T_op.get_R(t)
+        if R == -sympy.eye(3):
+            T_comp *= -1
+        elif R != sympy.eye(3):
+            raise Exception('Unexpected time-reversal transformation for index type {}'.format(t))
+
+    s_opt = def_symmetr_opt(opt)
+
+    same_op_sym = False
+    if opt['same_op_sym']:
+        same_op_sym = determine_onsager(opt['op_types'], opt['op_lengths'])
+        if same_op_sym:
+            print('Applying Onsager relations.')
+    symmetrize_sym_inds, sym_inds, asym_inds, T_sym_inds, T_asym_inds = determine_sym_inds(opt)
+
+    G = None
+    if same_op_sym or symmetrize_sym_inds:
+        G = symT.get_metric(opt, False, nonmag=True)
+        if opt['num_prec'] is not None:
+            G = sympy.N(G)
+        if not opt['transform_result']:
+            G = T * G * T.T
+
+    multisets = expansion.site_multisets(sites, k)
+    orbs = expansion.orbits(multisets, syms)
+    print('Sublattice-resolved expansion of order {} in the moments of atoms {}: '
+          '{} block(s) in {} orbit(s).'.format(k, sites, len(multisets), len(orbs)))
+
+    blocks = {}
+    for io, (S0, members) in enumerate(orbs):
+        if opt['debug_time']:
+            t0 = time.perf_counter()
+        stab = expansion.stabilizer(S0, syms)
+        if opt['generators'] and len(stab) > 1:
+            _, stab = symT.simplify_symmetry_operations(stab, generators=True)
+        par_name = 'x{}_'.format(io + 1)
+        # the default numerical path never uses the components of X, only its shape and
+        # transformation rules, so it is created as a zero tensor (no N x N identity)
+        fast_num = opt['numX'] and not getattr(s_opt, 'exp_sublat_reference', False)
+        X = TensorClass(0 if fast_num else 's', 3, len(op_types), ind_types=op_contravar)
+        X.def_trans(ind_trans=op_types, T_comp=T_comp)
+        if G is not None:
+            X.def_metric(G)
+        sym_inds_all = (sym_inds, asym_inds, T_sym_inds, T_asym_inds) if symmetrize_sym_inds else None
+        if fast_num:
+            orbit_blocks = expansion.sublat_blocks_num(
+                S0, members, stab, X, s_opt, onsager=same_op_sym, n_op=n_op, sym_inds=sym_inds_all,
+                T=T if opt['transform_result'] else None, name=par_name)
+            blocks.update(orbit_blocks)
+        else:
+            X0 = expansion.symmetrize_block(S0, stab, X, s_opt, onsager=same_op_sym, n_op=n_op,
+                                            sym_inds=sym_inds_all)
+            orbit_blocks = expansion.generate_orbit(X0, S0, members, n_op)
+            for S, Xb in orbit_blocks.items():
+                if opt['transform_result']:
+                    Xb = expansion.convert_tensor(Xb, T)
+                if opt['numX']:
+                    # NumTensor.copy0 does not keep the name
+                    Xb.name = par_name
+                    blocks[S] = Xb.convert2tensor(opt['num_prec'])
+                else:
+                    # symbolic mode: symmetrization relies on the default name 'x', rename afterwards
+                    blocks[S] = _rename_free_params(Xb, X, par_name)
+        if opt['debug_time']:
+            print('Orbit {} ({} blocks, stabilizer of {} operations): {:.1f} s'.format(
+                S0, len(members), len(stab), time.perf_counter() - t0))
+
+    res = expansion.SublatExpansion(blocks, sites, k, n_op,
+                                    orbits=[(S0, sorted(members)) for S0, members in orbs],
+                                    op_types=opt['op_types'])
+    if printit:
+        res.pprint()
+        if opt['latex']:
+            res.pprint(latex=True)
+    return res
+
 def sym_res(opt,printit=False):
     """A wrapper function that returns the appropriate response tensor based on the input options.
 
@@ -385,6 +586,8 @@ def sym_res(opt,printit=False):
         print('group name: ', group_name, 'group number: ', group_num)
     if opt['exp'] == -1:
         return sym_res_nonexp(opt,printit=printit)
+    elif opt.args.get('exp_sublat', False):
+        return sym_res_exp_sublat(opt,printit=printit)
     else:
         return sym_res_exp(opt,printit=printit)
 

@@ -97,6 +97,22 @@ class options(object):
                         for expansions.')
             if self['exp'] != -1 and (self['T_sym_inds'] is not None or self['T_asym_inds'] is not None):
                 raise InputError('--T-sym-inds and --T-asym-inds cannot be used with expansions.')
+
+            if self.args.get('exp_sublat', False):
+                if self['exp'] == -1:
+                    raise InputError('--exp-sublat requires --exp k (the order of the expansion).')
+                if self['inp'] is None and self['inp_magndata'] is None:
+                    raise InputError('--exp-sublat requires a findsym input (or --magndata), '
+                                     'since the expansion variables are the magnetic atoms.')
+                if self['noso']:
+                    raise InputError('--exp-sublat cannot be used with --noso.')
+                if self['equiv']:
+                    raise InputError('--exp-sublat cannot be used with --equiv.')
+                if self['atom2'] != -1:
+                    raise InputError('--exp-sublat cannot be used with -p2.')
+                if self['syms_sel'] != -1:
+                    raise InputError('--exp-sublat cannot be used with --syms: the orbits of the '
+                                     'sublattice blocks require the full symmetry group.')
         if self['mode'] == 'mham':
             if self['group'] is not None:
                 raise InputError('group input is not allowed for mham')
@@ -194,7 +210,13 @@ def parse(clargs=None):
             'Prints the tensor, which describes the expansion of the linear response tensor in magnetic moments.\
             Choose which order term in the expansion.\
             Only works for ferromagnets and collinear antiferromagnets. In antiferromagnets only for quantities\
-            on a sublattice!!!',type=int)
+            on a sublattice!!! With --exp-sublat the expansion is instead in the moments of the individual\
+            magnetic sublattices, which also works for non-collinear magnets.',type=int)
+    parser_res.add_argument('--exp-sublat',action='store_true',default=False,dest='exp_sublat',help=\
+            'Used together with --exp k. Expands the response tensor to order k in the moments of all magnetic\
+            atoms of the input (atoms with a nonzero moment; the directions of the moments are ignored).\
+            Works for non-collinear magnets. Can be combined with -p. Not compatible with --noso, --equiv,\
+            -p2, --syms, --T-sym-inds and --T-asym-inds.')
     parser_res.add_argument('--syms-noso',default=-1,help='Like --syms, but fot noso symmetry operations',dest='syms_sel_noso')
     parser_res.add_argument('--noso',action='store_const',const=True,default=False,help=
             'Symmetry without spin-orbit coupling. Very experimental.')
