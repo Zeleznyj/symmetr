@@ -152,10 +152,15 @@ def parse(clargs=None):
     parser_parent.add_argument('--num-prec',dest='num_prec',default=1e-3,help='The numerical precision.\
             Within the alghoritm for symmetrizing, two numbers are considered the same when they are closer\
             then num-prec. Default value 1e-3. Setting this the same as precision for findsym should be a safe choice.' )
-    parser_parent.add_argument('--round-prec',dest='round_prec',default=None,help='In the numerical mode, this gives the \
-            number of digits for rounding. Default value is int(log10(1/num_prec))')
+    parser_parent.add_argument('--round-prec',dest='round_prec',default=None,help='In the numerical mode, the \
+            coefficients of the result are recognised as simple exact numbers at the end. Coefficients that are not \
+            recognised are rounded to this number of decimal digits. Default value is int(log10(1/num_prec)).')
     parser_parent.add_argument('--dont-round',action='store_const',const=True,default=False,help=
-            'If selected, no rounding is done.')
+            'If selected, coefficients that are not recognised as simple exact numbers are printed unrounded.')
+    parser_parent.add_argument('--num-warn-prec',dest='num_warn_prec',default=1e-8,type=float,help='In the numerical \
+            mode, coefficients are recognised as simple exact numbers (integers, k/j, sqrt(2)k/j, sqrt(3)k/j) or as 0 \
+            when they are closer than --num-prec. If a recognised coefficient differs from the exact value by more than \
+            this, a warning is printed. Default 1e-8. Set to a negative value to switch the check off.')
     parser_parent.add_argument('--pos-prec',dest='pos_prec',default=None,help='Precision for the positions. \
     This refers to the positions written in the basis of the unic cell vectors. \
     The positions are read from the findsym output.\
@@ -328,6 +333,9 @@ def parse(clargs=None):
         if args_dict['dont_round']:
             args_dict['round_prec'] = None
     
+    if args_dict.get('num_warn_prec') is not None and args_dict['num_warn_prec'] < 0:
+        args_dict['num_warn_prec'] = None
+
     if args_dict['pos_prec'] is not None:
         args_dict['pos_prec'] = float(args_dict['pos_prec'])
 

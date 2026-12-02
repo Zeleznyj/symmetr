@@ -132,8 +132,10 @@ can be substituted afterwards (see below).
 - ``--exp n`` without ``--exp-sublat`` keeps its previous meaning (expansion in a single order parameter of a
   collinear magnet). For more than two sublattices the two are not equivalent: the sublattice-resolved expansion
   of a given order can be more constrained than the collinear one evaluated at :math:`\mathbf{m}_s = \sigma_s \mathbf{n}`.
-- The output is exact (e.g. :math:`\sqrt{3}`) in the default Cartesian coordinate system. With ``--transform-result``
-  or ``--basis`` the coefficients may be floats rounded to ``--num-prec``.
+- As everywhere in the numerical mode, the printed coefficients are reconstructed from a floating point solution
+  (see :ref:`numerical-mode`). If a coefficient is recognised as a simple value only approximately, a warning is
+  printed (``--num-warn-prec``); it then pays to repeat the calculation with a smaller ``--num-prec`` (e.g.
+  ``1e-10``).
 
 Example: CrMnSb (NiAs structure, Cr on 2a, Sb on 2c). Only the Cr moments matter for which atoms are magnetic:
 
@@ -199,9 +201,11 @@ since with two sublattices there is no time-odd rotation invariant; a Hall effec
 needs the scalar spin chirality :math:`\mathbf{m}_1 \cdot (\mathbf{m}_2 \times \mathbf{m}_3)` of non-coplanar
 moments.
 
-In the default Cartesian basis the output is exact. With ``--transform-result`` or another ``--basis`` the spin
-rotations are not rational in the basis used for the symmetrization, and the numerical solver rounds to
-``--num-prec`` (default :math:`10^{-3}`); use e.g. ``--num-prec 1e-12`` there.
+In the default Cartesian basis the spin rotations have rational entries. With ``--transform-result`` or another
+``--basis`` they do not and the coefficients of the result are generic floats. The printed floats are rounded to
+``--round-prec`` digits, and a generic float within ``--num-prec`` of a simple value is replaced by it (see
+:ref:`numerical-mode`), so the printed result is spin-rotation invariant only to that precision; use e.g.
+``--num-prec 1e-12 --dont-round`` there.
 
 Python interface and order parameters
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

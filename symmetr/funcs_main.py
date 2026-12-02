@@ -41,8 +41,15 @@ def def_symmetr_opt(opt):
                                    debug_Y=opt['debug_symY'],
                                    round_prec=opt['round_prec'],
                                    numX=opt['numX'],
-                                   legacy=opt.args.get('legacy_solver', False))
+                                   legacy=opt.args.get('legacy_solver', False),
+                                   num_warn_prec=opt.args.get('num_warn_prec', None))
     return s_opt
+
+def _recognize(X, opt):
+    """NumTensor -> Tensor with the coefficients recognised as exact numbers. This is the only
+    place where the coefficients are rounded in the numerical mode (see NumTensor.convert2tensor)."""
+    return X.convert2tensor(opt['num_prec'], round_prec=opt['round_prec'],
+                            warn_prec=opt.args.get('num_warn_prec', None))
 
 def get_tensor_class(opt):
     if opt['numX']:
@@ -200,10 +207,10 @@ def sym_res_nonexp(opt,printit=False):
 
     if opt['numX']:
         for i in range(2):
-            Xs[i] = Xs[i].convert2tensor(opt['num_prec'])
+            Xs[i] = _recognize(Xs[i], opt)
         if opt['atom2'] != -1:
             for i in range(2):
-                Xs_2[i] = Xs_2[i].convert2tensor(opt['num_prec'])
+                Xs_2[i] = _recognize(Xs_2[i], opt)
 
     if printit:
         print('{0} part of the response tensor:'.format(eo[0]))
@@ -340,7 +347,8 @@ def sym_res_exp(opt,printit=False):
         for sym in syms_L:
             if sym.permutations[opt['atom']] == opt['atom2']:
                 X_2 = X.transform(sym)
-                if opt['round_prec'] is not None:
+                # NumTensor is recognised (and rounded) only at the end, see _recognize
+                if opt['round_prec'] is not None and not opt['numX']:
                     X_2.round(opt['round_prec'])
                 break
         if X_2 is None:
@@ -354,10 +362,10 @@ def sym_res_exp(opt,printit=False):
     n_op = opt['op_lengths'][0] + opt['op_lengths'][1]
     if opt['numX']:
         t1 = time.perf_counter()
-        X = X.convert2tensor(opt['num_prec'])
+        X = _recognize(X, opt)
         t2 = time.perf_counter()
         if opt['atom2'] != -1:
-            X_2 = X_2.convert2tensor(opt['num_prec'])
+            X_2 = _recognize(X_2, opt)
     Xm = st.sub_m(X,n_op)
     if opt['atom2'] != -1:
         Xm_2 = st.sub_m(X_2,n_op)
@@ -585,7 +593,7 @@ def sym_res_exp_sublat(opt, printit=False, include_T=None):
                 if opt['numX']:
                     # NumTensor.copy0 does not keep the name
                     Xb.name = par_name
-                    blocks[S] = Xb.convert2tensor(opt['num_prec'])
+                    blocks[S] = _recognize(Xb, opt)
                 else:
                     # generated blocks carry float noise from the transformation (as in -p2)
                     if opt['round_prec'] is not None:

@@ -166,9 +166,16 @@ class params_trans(object):
 
 class SymmetrOpt(object):
     def __init__(self,num_prec=None,debug=False,debug_time=False,debug_Y=False,round_prec=None,numX=False,
-                 legacy=False):
+                 legacy=False,num_warn_prec=None):
         # legacy: use symmetr_legacy (the original algorithm) also for NumTensor
         self.legacy = legacy
+        # round_prec: in the numerical mode with NumTensor, coefficients are rounded only at the
+        # end, when they are recognised as exact numbers (tensors.recognize_float); then only the
+        # coefficients that are not recognised are rounded to round_prec digits. Tensor (symbolic
+        # classes, --no-numX, mham) is still rounded after every symmetrization step.
+        # num_warn_prec: coefficients recognised as exact numbers although they differ from them
+        # by more than this trigger a warning (tensors.recognition_near_misses); None: no check.
+        self.num_warn_prec = num_warn_prec
         self.num_prec = num_prec
         self.debug = debug
         self.debug_time = debug_time
@@ -505,7 +512,9 @@ def symmetr_legacy(syms,X,trans_func,params,opt=None):
             X.pprint()
             print('')
 
-    if opt.round_prec is not None:
+    # NumTensor is not rounded here: its coefficients are recognised as exact numbers only at the
+    # end (NumTensor.convert2tensor), rounding them after every step only accumulates errors.
+    if opt.round_prec is not None and not isinstance(X, _NumTensor):
         X.round(opt.round_prec)
         
     if debug:
@@ -690,7 +699,9 @@ def symmetr_AB(syms,X,atom1,atom2,round_prec=None):
     if found:
         if round_prec is not None:
             for X in X_trans:
-                X.round(round_prec)
+                # NumTensor is recognised (and rounded) only at the end, see NumTensor.convert2tensor
+                if not isinstance(X, _NumTensor):
+                    X.round(round_prec)
         return X_trans
     else:
         return None
@@ -782,11 +793,12 @@ def permutation_basis(X, perms):
     return B
 
 
-def basis_to_rref(B, num_prec, round_prec=None):
+def basis_to_rref(B, num_prec):
     """Free-parameter form of the space spanned by the columns of B.
 
     Returns (C, pivs): component i is sum_j C[i, j] x_{pivs[j]}, where the free parameters
-    are the pivot components of the reduced row echelon form of B^T (as in symmetr).
+    are the pivot components of the reduced row echelon form of B^T (as in symmetr). C is not
+    rounded; the coefficients are recognised as exact numbers only for the output.
     """
     if B.shape[1] == 0:
         return np.zeros((B.shape[0], 0)), []
@@ -796,8 +808,6 @@ def basis_to_rref(B, num_prec, round_prec=None):
     if len(pivs) != B.shape[1]:
         raise Warning('Issue with rref of the solution space, results are likely to be wrong!!!')
     C = np.ascontiguousarray(V2_rref.T)
-    if round_prec is not None:
-        C = np.round(C, round_prec)
     return C, list(pivs)
 
 
@@ -827,7 +837,7 @@ def symmetr_nullspace(syms, X, trans_func, params, opt=None, B0=None, return_bas
             has the basis vectors as columns (shape (N, r)). It must transform every column
             (see tensors.transform_columns, permute_inds_columns), or return None to skip sym.
         params: passed to trans_func
-        opt (SymmetrOpt): num_prec, round_prec, debug_time are used
+        opt (SymmetrOpt): num_prec and debug_time are used
         B0 (array, optional): orthonormal starting basis (N, r0), e.g. from permutation_basis
         return_basis (bool): if True, return the orthonormal basis of the solution space
             (N, r) instead of a NumTensor; this can be passed as B0 to a further call.
@@ -858,7 +868,7 @@ def symmetr_nullspace(syms, X, trans_func, params, opt=None, B0=None, return_bas
             len(syms), B.shape[1], time.perf_counter() - t0))
     if return_basis:
         return B
-    C, pivs = basis_to_rref(B, num_prec, opt.round_prec)
+    C, pivs = basis_to_rref(B, num_prec)
     return rref_to_numtensor(X, C, pivs)
 
 

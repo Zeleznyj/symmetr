@@ -285,7 +285,7 @@ def symmetrize_block(S0, stab, X, s_opt, onsager=False, n_op=None, sym_inds=None
         n_op = X.dim2 - len(S0)
     if isinstance(X, NumTensor) and not getattr(s_opt, 'legacy', False):
         C, pivs = basis_to_rref(_solve_block_num(S0, stab, X, s_opt, onsager, n_op, sym_inds),
-                                s_opt.num_prec, s_opt.round_prec)
+                                s_opt.num_prec)
         return rref_to_numtensor(X, C, pivs)
     if isinstance(X, NumTensor):
         X = with_columns(X, X.t.copy())
@@ -318,10 +318,10 @@ def generate_orbit(X0, S0, members, n_op):
     return blocks
 
 
-def _columns_to_tensor(X, C, pivs, name, num_prec):
+def _columns_to_tensor(X, C, pivs, name, num_prec, round_prec=None, float_vals=None):
     """Tensor with component i = sum_j C[i, j] x_{pivs[j]}, coefficients recognised as exact
-    numbers like in NumTensor.convert2tensor."""
-    from .tensors import get_float_vals, approximate_float, var_name
+    numbers like in NumTensor.convert2tensor (unrecognised ones rounded to round_prec digits)."""
+    from .tensors import get_float_vals, recognize_float, var_name
     out = Tensor(0, X.dim1, X.dim2, ind_types=X.ind_types)
     if X.trans_type is not None:
         out.def_trans(ind_trans=X.ind_trans, T_comp=X.T_comp, P_trans=X.P_trans, T_trans=X.T_trans,
@@ -329,7 +329,8 @@ def _columns_to_tensor(X, C, pivs, name, num_prec):
     if X.G is not None:
         out.def_metric(X.G)
     xs = [sympy.Symbol(var_name(name, X.inds[p], X.dim1)) for p in pivs]
-    float_vals = get_float_vals() if num_prec is not None else None
+    if float_vals is None and num_prec is not None:
+        float_vals = get_float_vals()
     cache = {}
 
     def exact(c):
@@ -337,7 +338,7 @@ def _columns_to_tensor(X, C, pivs, name, num_prec):
             return c
         key = round(c, 12)
         if key not in cache:
-            cache[key] = approximate_float(c, num_prec, vals=float_vals)
+            cache[key] = recognize_float(c, num_prec, vals=float_vals, round_prec=round_prec)
         return cache[key]
 
     thr = num_prec if num_prec is not None else 0.
@@ -368,8 +369,12 @@ def sublat_blocks_num(S0, members, stab, X, s_opt, onsager=False, n_op=None, sym
     if n_op is None:
         n_op = X.dim2 - len(S0)
     B = _solve_block_num(S0, stab, X, s_opt, onsager, n_op, sym_inds)
-    C0, pivs = basis_to_rref(B, s_opt.num_prec, s_opt.round_prec)
+    C0, pivs = basis_to_rref(B, s_opt.num_prec)
     X0 = with_columns(X, C0)
+    from .tensors import get_float_vals, recognition_near_misses, print_near_miss_warning
+    float_vals = get_float_vals() if s_opt.num_prec is not None else None
+    warn_prec = getattr(s_opt, 'num_warn_prec', None)
+    near = []  # near misses of the recognition, one warning per orbit
     blocks = {}
     for S, g in members.items():
         if tuple(S) == tuple(S0):
@@ -379,7 +384,17 @@ def sublat_blocks_num(S0, members, stab, X, s_opt, onsager=False, n_op=None, sym
             assert S_t == tuple(S), (S_t, S)
         if T is not None:
             Xb = convert_columns(Xb, T)
-        blocks[tuple(S)] = _columns_to_tensor(X, Xb.t, pivs, name, s_opt.num_prec)
+        if warn_prec is not None and s_opt.num_prec is not None:
+            n, c, d = recognition_near_misses(Xb.t[np.abs(Xb.t) > 1e-14], s_opt.num_prec, warn_prec,
+                                              vals=float_vals)
+            if n:
+                near.append((d, c, n))
+        blocks[tuple(S)] = _columns_to_tensor(X, Xb.t, pivs, name, s_opt.num_prec,
+                                              round_prec=s_opt.round_prec, float_vals=float_vals)
+    if near:
+        d, c, _ = max(near)
+        print_near_miss_warning(sum(x[2] for x in near), c, d, s_opt.num_prec, warn_prec,
+                                where='in the blocks of orbit {}, '.format(tuple(S0)))
     return blocks
 
 

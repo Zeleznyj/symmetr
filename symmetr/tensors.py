@@ -62,6 +62,79 @@ def approximate_float(f,prec,vals=None):
     else:
         return valss[pos[0][0]]
 
+def recognize_float(f, num_prec, vals=None, round_prec=None):
+    """The exact value of a numerical coefficient, as used for the output in the numerical mode.
+
+    f is replaced by an integer or one of the simple values of get_float_vals when it is closer
+    to it than num_prec (approximate_float). A coefficient that is not recognised is rounded to
+    round_prec decimal digits (None: kept as it is). This is the only place where coefficients
+    are rounded in the numerical mode; all intermediate steps work with the unrounded values.
+    """
+    c = approximate_float(f, num_prec, vals=vals)
+    if round_prec is not None and isinstance(c, float):
+        c = round(c, round_prec)
+    return c
+
+
+def recognition_near_misses(values, num_prec, warn_prec, vals=None, chunk=100000):
+    """Checks the numerical coefficients before they are recognised as exact numbers.
+
+    A coefficient c is replaced by an exact value v (an integer, one of the simple values of
+    get_float_vals, or 0) when |c - v| < num_prec. With accurate input the floating point
+    error is tiny, |c - v| ~ 1e-12. A distance between warn_prec and num_prec means that the
+    recognition is not reliable: either the numerical error is large (imprecise input), or
+    the true coefficient is close to, but not equal to, v.
+
+    Args:
+        values: array of the unrounded coefficients.
+        num_prec: recognition window (--num-prec).
+        warn_prec: distances below this are considered numerical noise (--num-warn-prec).
+
+    Returns:
+        (n, c, d): the number of distinct near misses, the worst coefficient and its distance
+        to the nearest simple value. n = 0 if there are none.
+    """
+    if num_prec is None or warn_prec is None or warn_prec >= num_prec:
+        return 0, None, None
+    v = np.unique(np.round(np.asarray(values, dtype=float).ravel(), 14))
+    if v.size == 0:
+        return 0, None, None
+    if vals is None:
+        vals = get_float_vals()
+    table = np.append(np.asarray(vals[1], dtype=float), 0.0)
+    n, worst_c, worst_d = 0, None, -1.
+    for start in range(0, v.size, chunk):
+        vc = v[start:start + chunk]
+        d = np.minimum(np.min(np.abs(vc[:, None] - table[None, :]), axis=1), np.abs(vc - np.round(vc)))
+        mask = (d > warn_prec) & (d < num_prec)
+        if mask.any():
+            n += int(mask.sum())
+            i = int(np.argmax(np.where(mask, d, -1.)))
+            if d[i] > worst_d:
+                worst_c, worst_d = float(vc[i]), float(d[i])
+    if n == 0:
+        return 0, None, None
+    return n, worst_c, worst_d
+
+
+def print_near_miss_warning(n, c, d, num_prec, warn_prec, where=''):
+    """Prints the warning for n near misses of the recognition (see recognition_near_misses)."""
+    print('WARNING: {}{} numerical coefficient(s) differ from a simple exact value (or from 0) by more than '
+          '--num-warn-prec={:.0e} but less than --num-prec={:.0e}, e.g. {:.10g} (off by {:.1e}). They are '
+          'nevertheless replaced by that value. This usually means insufficient numerical precision '
+          '(imprecise positions or lattice parameters in the input, or a too loose --num-prec), or a '
+          'coefficient that is close to, but not equal to, a simple value. Check with a smaller --num-prec '
+          'or with --symbolic.'.format(where, n, warn_prec, num_prec, c, d))
+
+
+def warn_near_misses(values, num_prec, warn_prec, vals=None):
+    """Prints a warning if recognition_near_misses finds any near misses. Returns their number."""
+    n, c, d = recognition_near_misses(values, num_prec, warn_prec, vals=vals)
+    if n:
+        print_near_miss_warning(n, c, d, num_prec, warn_prec)
+    return n
+
+
 def get_unique_vals(Y,dif_prec=0.1,zero_prec=1e-3):
     uvals = []
     for x in np.nditer(Y):
@@ -1103,10 +1176,20 @@ class NumTensor(GenericTensor):
     def pprint(self):
         print(self.t)
 
-    def convert2tensor(self,num_prec=None):
+    def convert2tensor(self,num_prec=None,round_prec=None,warn_prec=None):
+        """Converts to a Tensor with exact coefficients.
+
+        In the numerical mode (num_prec set) every coefficient is recognised as an exact number
+        (recognize_float): |c| < num_prec gives 0, a coefficient within num_prec of a simple
+        value gives that value, any other coefficient is rounded to round_prec digits. If
+        warn_prec is set, a warning is printed for coefficients that are recognised although
+        they differ from the exact value by more than warn_prec (recognition_near_misses).
+        """
 
         if num_prec is not None:
             float_vals = get_float_vals()
+            if warn_prec is not None:
+                warn_near_misses(self.t[np.abs(self.t) > 1e-14], num_prec, warn_prec, vals=float_vals)
 
         out = Tensor('s',self.dim1,self.dim2,self.name,self.ind_types)
 
@@ -1133,7 +1216,7 @@ class NumTensor(GenericTensor):
             if num_prec is None:
                 c = self.t[i,j]
             else:
-                c = approximate_float(self.t[i, j], num_prec, vals=float_vals)
+                c = recognize_float(self.t[i, j], num_prec, vals=float_vals, round_prec=round_prec)
             out[ind1] += c * out.x[ind2]
         return out
 

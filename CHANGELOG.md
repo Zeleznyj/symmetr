@@ -11,10 +11,21 @@
   SO(3) and spatial equivariance, spin current `s.v E`, fcc 3Q after Shindou & Nagaosa, Mn3Ir after Chen, Niu &
   MacDonald). The slow [110]-distorted fcc case is marked `slow`.
 - `tests/conftest.py`: tests marked `slow` are skipped unless `pytest --runslow` is given.
+- `--num-warn-prec` (default 1e-8, negative: off): in the numerical mode a warning is printed when a coefficient
+  is recognised as a simple exact value (or as zero) although it differs from it by more than this
+  (`tensors.recognition_near_misses`). Tests `tests/test_rounding.py`, with an imprecise hexagonal input
+  `tests/rounding/hex_imprecise.in`.
 
 ### Changed
 
 - `--noso` with `--exp` is now accepted together with `--exp-sublat`; the collinear `--exp` still rejects it.
+- Numerical mode: the coefficients are no longer rounded after every symmetrization stage and transformation.
+  All intermediate steps work with the unrounded numbers; the coefficients are rounded only at the end, and only
+  those that are not recognised as simple exact values (`tensors.recognize_float`, used by
+  `NumTensor.convert2tensor` and the sublattice expansion). `--round-prec` and `--dont-round` now refer to this
+  final rounding. Rounding to 3 digits after every stage introduced errors of up to 5e-4 per stage, comparable to
+  the default `--num-prec` 1e-3. `symmetrize.basis_to_rref` lost its `round_prec` argument. `--no-numX` and `mham`
+  (sympy tensors) are unchanged.
 
 ### Fixed
 

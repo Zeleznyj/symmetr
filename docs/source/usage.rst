@@ -93,10 +93,65 @@ is used instead, e.g. for comparison. The symbolic mode always uses the original
 
 Prints the matrices in a latex format.
 
+.. _numerical-mode:
+
+Numerical and symbolic mode
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+By default symmetr works in the **numerical mode**: the symmetry constraints are solved in floating point
+arithmetic, and the printed result is reconstructed from the floating point solution. The output can look exact
+(integers, :math:`\sqrt{3}/2`, ...), but it is not the result of exact arithmetic:
+
+1. The constraints are solved numerically (null space by SVD, then reduced row echelon form); a singular value or
+   pivot smaller than ``--num-prec`` counts as zero. All intermediate steps (every symmetrization stage,
+   transformations such as ``-p2`` or ``--transform-result``) work with the unrounded floating point numbers.
+2. At the end, every coefficient is **recognised**: a coefficient smaller than ``--num-prec`` is set to zero, and a
+   coefficient that lies within ``--num-prec`` of a simple value is replaced by that exact value. The simple values
+   are the integers and :math:`\pm k/j`, :math:`\pm\sqrt{2}\,k/j`, :math:`\pm\sqrt{3}\,k/j` with :math:`j, k \le 6`.
+3. Coefficients that are not recognised are printed as floats rounded to ``--round-prec`` decimal digits (default
+   :math:`\log_{10}(1/\text{num-prec})`, i.e. 3 digits). ``--dont-round`` prints them unrounded. This rounding
+   affects only the printed (and returned) result.
+
+The printed result is therefore exact only if the true coefficients are such simple values and the numerical error
+is well below ``--num-prec``. This is typically the case in the default Cartesian basis for structures with integer
+or :math:`\sqrt{3}` geometry, where the coefficients come out within about :math:`10^{-12}` of the simple values. In
+other bases (``--basis``, ``--transform-result``) the coefficients usually depend on the lattice parameters (e.g.
+:math:`(c/a)^2`) and are printed as floats.
+
+**Warning for unreliable recognition.** If a coefficient is recognised (as a simple value or as zero) although it
+differs from that value by more than ``--num-warn-prec`` (default :math:`10^{-8}`), a warning is printed with the
+worst case. With accurate input this does not happen. It indicates either imprecise input (positions or lattice
+parameters that are only approximately symmetric, accepted by a loose findsym tolerance), or a true coefficient
+that is close to, but not equal to, a simple value (e.g. 0.8667 replaced by :math:`\sqrt{3}/2 = 0.8660`). Check
+such a result with a smaller ``--num-prec``, more digits in the input, or ``--symbolic``. A negative
+``--num-warn-prec`` switches the check off.
+
+What the warning cannot detect: a true coefficient that differs from a simple value by less than
+``--num-warn-prec``, or a term that should vanish but survives because the numerical error exceeds ``--num-prec``
+(it is then printed as a small float).
+
+In the **symbolic mode** (``--symbolic``) the constraints are solved with exact sympy arithmetic. It is much slower
+for large tensors, and it is only as exact as the symmetry operations: floats in the input (positions, lattice
+parameters) can enter the transformation to the chosen basis. The symbolic mode should not be used without other 
+verification since it can give wrong results! 
+
+``--no-numX`` and the ``mham`` mode use the original implementation with sympy tensors, but solve the constraints
+numerically as well. There the coefficients are still rounded to ``--round-prec`` digits after every symmetrization
+stage, and there is no recognition step and no warning. The ``-no-numX`` is present for testing only.
+
 :code:`--num-prec`
 ~~~~~~~~~~~~~~~~~~
 
-This specifies numerical precision. The numerical coefficients of the tensors are rounded to this precision. By default it is :math:`10^{-3}`.
+The numerical precision of the numerical mode, default :math:`10^{-3}`: the tolerance for comparing numbers, for
+setting small coefficients to zero and for recognising simple exact values (see :ref:`numerical-mode`). Setting it to
+the precision used for findsym is a reasonable choice.
+
+:code:`--round-prec`, :code:`--dont-round`, :code:`--num-warn-prec`
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The number of decimal digits to which coefficients that are not recognised as simple exact values are printed
+(default :math:`\log_{10}(1/\text{num-prec})`), printing them unrounded, and the threshold for the warning about
+unreliable recognition (default :math:`10^{-8}`, negative: off). See :ref:`numerical-mode`.
 
 
 

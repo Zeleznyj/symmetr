@@ -1,0 +1,13 @@
+CrMnSb, hexagonal angle given imprecisely
+0.01
+2
+4.1 4.1 5.4 90 90 119.995
+2
+P
+4
+Cr Cr Sb Sb
+magnetic
+0 0 0     1 0 0
+0 0 0.5   -1 0 0
+0.333333 0.666667 0.25 0 0 0
+0.666667 0.333333 0.75 0 0 0
