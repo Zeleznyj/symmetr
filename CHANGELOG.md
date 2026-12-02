@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `--exp k --exp-sublat --noso`: sublattice-resolved expansions without spin-orbit coupling. The symmetry group is
+  G_spatial x SO(3)_spin (x T); the global spin rotations are imposed exactly by two rotations by arccos(3/5)
+  about z and x (`symmetr.expansion.spin_rotation_generators`, `symmetr.expansion.noso_group`).
+- Tests `tests/test_exp_sublat_noso.py` (CrMnSb, scalar spin chirality in P1 cells, containment in the SOC result,
+  SO(3) and spatial equivariance, spin current `s.v E`, fcc 3Q after Shindou & Nagaosa, Mn3Ir after Chen, Niu &
+  MacDonald). The slow [110]-distorted fcc case is marked `slow`.
+- `tests/conftest.py`: tests marked `slow` are skipped unless `pytest --runslow` is given.
+
+### Changed
+
+- `--noso` with `--exp` is now accepted together with `--exp-sublat`; the collinear `--exp` still rejects it.
+
+### Fixed
+
+- `test_T6_brute_force` used `np.linalg.svd(..., full_matrices=True)` on the ~23000 x 972 constraint matrix, which
+  allocates the unused 23000 x 23000 U matrix (> 6 GB). With `full_matrices=False` (same null space) it needs about
+  1 GB and runs in a few seconds.
+
 ## 0.12.0 (2026-12-01)
 
 ### Added

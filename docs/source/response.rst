@@ -127,8 +127,8 @@ can be substituted afterwards (see below).
   lattice translation, use a supercell as the input; the translations relating them are taken into account.
 - The Onsager relations are applied as in the other modes. For ``j E`` this means that terms of odd order are
   antisymmetric and terms of even order symmetric in the two indices.
-- ``-p`` (projection) can be used; ``--noso``, ``--equiv``, ``-p2``, ``--syms``, ``--T-sym-inds`` and
-  ``--T-asym-inds`` cannot.
+- ``-p`` (projection) and ``--noso`` (see below) can be used; ``--equiv``, ``-p2``, ``--syms``, ``--T-sym-inds``
+  and ``--T-asym-inds`` cannot.
 - ``--exp n`` without ``--exp-sublat`` keeps its previous meaning (expansion in a single order parameter of a
   collinear magnet). For more than two sublattices the two are not equivalent: the sublattice-resolved expansion
   of a given order can be more constrained than the collinear one evaluated at :math:`\mathbf{m}_s = \sigma_s \mathbf{n}`.
@@ -179,6 +179,29 @@ The Hall component :math:`(\chi_{xy} - \chi_{yx})/2` is thus proportional to :ma
 
 The computational cost grows as :math:`3^{\text{rank}}`; for CrMnSb the fifth order (rank 7) takes a few seconds.
 ``--debug time`` prints the time spent on each orbit.
+
+Without spin-orbit coupling
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+With ``--exp n --exp-sublat --noso`` the symmetry group is the paramagnetic group without spin-orbit coupling,
+:math:`G_\text{spatial} \times SO(3)_\text{spin}` (and time reversal): the spatial operations act on positions and
+on real-space indices only, and the result is invariant under global rotations of all spins (the moments and
+spin-type response indices such as ``s`` in ``s.v E``).
+
+The continuous spin rotations are imposed exactly by two rotations, about :math:`z` and :math:`x`, by the angle
+:math:`\theta` with :math:`\cos\theta = 3/5`. Since :math:`\theta/\pi` is irrational, each generates a dense subgroup
+of the rotations about its axis, and invariance under the two is invariance under all of :math:`SO(3)` for any
+tensor rank, with rational coefficients. (A finite set of rotations, such as :math:`C_6` about an axis, is exact
+only up to rank 5.)
+
+For example, for CrMnSb without spin-orbit coupling the antisymmetric part of ``j E`` vanishes at every order,
+since with two sublattices there is no time-odd rotation invariant; a Hall effect without spin-orbit coupling
+needs the scalar spin chirality :math:`\mathbf{m}_1 \cdot (\mathbf{m}_2 \times \mathbf{m}_3)` of non-coplanar
+moments.
+
+In the default Cartesian basis the output is exact. With ``--transform-result`` or another ``--basis`` the spin
+rotations are not rational in the basis used for the symmetrization, and the numerical solver rounds to
+``--num-prec`` (default :math:`10^{-3}`); use e.g. ``--num-prec 1e-12`` there.
 
 Python interface and order parameters
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

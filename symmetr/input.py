@@ -86,8 +86,8 @@ class options(object):
 
             #if self['noso'] and (self['equiv'] or (self['exp'] != -1) or (self['atom2'] != -1)):
             #if self['noso'] and (self['equiv'] or (self['exp'] != -1)):
-            if self['noso'] and ((self['exp'] != -1)):
-                raise InputError('This is not implemented.')
+            if self['noso'] and (self['exp'] != -1) and not self.args.get('exp_sublat', False):
+                raise InputError('--noso with --exp is only implemented together with --exp-sublat.')
 
             if (self['equiv']) and self['syms_sel'] != -1:
                 raise InputError('You cannot select symmetries when exp or equiv is set since this is not implemented')
@@ -104,8 +104,6 @@ class options(object):
                 if self['inp'] is None and self['inp_magndata'] is None:
                     raise InputError('--exp-sublat requires a findsym input (or --magndata), '
                                      'since the expansion variables are the magnetic atoms.')
-                if self['noso']:
-                    raise InputError('--exp-sublat cannot be used with --noso.')
                 if self['equiv']:
                     raise InputError('--exp-sublat cannot be used with --equiv.')
                 if self['atom2'] != -1:
@@ -219,7 +217,7 @@ def parse(clargs=None):
     parser_res.add_argument('--exp-sublat',action='store_true',default=False,dest='exp_sublat',help=\
             'Used together with --exp k. Expands the response tensor to order k in the moments of all magnetic\
             atoms of the input (atoms with a nonzero moment; the directions of the moments are ignored).\
-            Works for non-collinear magnets. Can be combined with -p. Not compatible with --noso, --equiv,\
+            Works for non-collinear magnets. Can be combined with -p and --noso. Not compatible with --equiv,\
             -p2, --syms, --T-sym-inds and --T-asym-inds.')
     parser_res.add_argument('--syms-noso',default=-1,help='Like --syms, but fot noso symmetry operations',dest='syms_sel_noso')
     parser_res.add_argument('--noso',action='store_const',const=True,default=False,help=

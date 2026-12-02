@@ -264,7 +264,7 @@ def test_T6_brute_force():
         M[:, pos[S] * N:(pos[S] + 1) * N] -= eye
         rows.append(M)
     A = np.vstack(rows)
-    _, s, Vh = np.linalg.svd(A, full_matrices=True)
+    _, s, Vh = np.linalg.svd(A, full_matrices=False)
     s_full = np.zeros(Vh.shape[0])
     s_full[:len(s)] = s
     brute = Vh[s_full < 1e-8]
@@ -365,7 +365,7 @@ def test_T10_partial_orbit():
 
 
 @pytest.mark.parametrize('args', ['--exp 3 --exp-sublat -p2 2', '--exp 3 --exp-sublat -p 1 -p2 2', '--exp-sublat',
-                                  '--exp 3 --exp-sublat --noso', '--exp 3 --exp-sublat -e',
+                                  '--exp 3 --noso', '--exp 3 --exp-sublat -e',
                                   '--exp 3 --exp-sublat --T-sym-inds 1,2'])
 def test_T10_rejected_options(args):
     with pytest.raises(InputError):

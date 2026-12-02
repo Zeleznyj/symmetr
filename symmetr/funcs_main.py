@@ -422,6 +422,27 @@ def _check_translations(opt, syms, sites):
             print('Input cell is a supercell: using {} pure lattice translation(s) permuting the '
                   'magnetic sites.'.format(n_trans))
 
+def _cart_to_sym_basis(opt, T):
+    """Matrix C with x_B = C x_cart, where B is the basis of the symmetry operations used
+    in sym_res_exp_sublat: the output basis (via T), or the findsym basis with
+    --transform-result. Returns None when B is Cartesian (C = 1), so that the spin
+    rotations stay exact."""
+    if opt['basis'] == 'cart' and not opt['transform_result']:
+        return None
+    basis = opt['basis']
+    opt['basis'] = 'cart'
+    try:
+        T_cart = symT.get_T(opt, nonmag=True)
+    finally:
+        opt['basis'] = basis
+    B = sympy.eye(3) if opt['transform_result'] else T
+    C = sympy.simplify(B * T_cart.inv())
+    if C == sympy.eye(3):
+        return None
+    if opt['num_prec'] is not None:
+        C = sympy.N(C)
+    return C
+
 def _rename_free_params(Xb, X_ref, name):
     """Renames the symbols X_ref.x[ind] (default name x) in Xb to name + index."""
     sub = {X_ref.x[ind]: sympy.Symbol(var_name(name, ind, X_ref.dim1)) for ind in X_ref}
@@ -489,6 +510,12 @@ def sym_res_exp_sublat(opt, printit=False, include_T=None):
     # projection: only operations that keep the atom in place
     if opt['atom'] != -1:
         syms = [sym for sym in syms if sym.permutations[opt['atom']] == opt['atom']]
+
+    # no spin-orbit coupling: G_spatial x SO(3)_spin
+    if opt['noso']:
+        syms = expansion.noso_group(syms, C=_cart_to_sym_basis(opt, T))
+        print('No spin-orbit coupling: spatial operations act trivially on spin; '
+              'invariance under global SO(3) spin rotations is imposed.')
 
     n_op = opt['op_lengths'][0] + opt['op_lengths'][1]
     op_contravar = (1,)*opt['op_lengths'][0] + (-1,)*opt['op_lengths'][1] + (-1,) * k
