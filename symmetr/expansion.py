@@ -45,7 +45,7 @@ from .sites import sort_perm, find_perms, permute_ham_slots
 
 __all__ = ['site_multisets', 'apply_perm', 'orbits', 'stabilizer', 'canon_slots', 'transform_block',
            'same_site_perms', 'symmetrize_block', 'generate_orbit', 'SublatExpansion', 'op_substitution',
-           'moment_symbols', 'spin_rotation_generators', 'noso_group']
+           'moment_symbols', 'spin_rotation_generators', 'noso_group', 'map_orbits']
 
 COMPS = ['x', 'y', 'z']
 
@@ -318,6 +318,19 @@ def generate_orbit(X0, S0, members, n_op):
     return blocks
 
 
+def map_orbits(orbits_list, sym):
+    """Images of orbits [(S_0, [S, ...])] under sym, in the same form (S_0 the smallest member).
+
+    Used for -p2: sym maps the projected atom to the second one, so it is not in the group
+    used for the orbits and can map an orbit to a different one.
+    """
+    out = []
+    for S0, members in orbits_list:
+        imgs = sorted(tuple(sorted(apply_perm(S, sym))) for S in members)
+        out.append((imgs[0], imgs))
+    return sorted(out)
+
+
 def _columns_to_tensor(X, C, pivs, name, num_prec, round_prec=None, float_vals=None):
     """Tensor with component i = sum_j C[i, j] x_{pivs[j]}, coefficients recognised as exact
     numbers like in NumTensor.convert2tensor (unrecognised ones rounded to round_prec digits)."""
@@ -352,7 +365,7 @@ def _columns_to_tensor(X, C, pivs, name, num_prec, round_prec=None, float_vals=N
 
 
 def sublat_blocks_num(S0, members, stab, X, s_opt, onsager=False, n_op=None, sym_inds=None, T=None,
-                      name='x'):
+                      name='x', sym2=None):
     """Symmetrizes the representative of one orbit and generates all its blocks (NumTensor mode).
 
     Equivalent to symmetrize_block + generate_orbit + NumTensor.convert2tensor, but never
@@ -363,8 +376,11 @@ def sublat_blocks_num(S0, members, stab, X, s_opt, onsager=False, n_op=None, sym
         T (sympy matrix, optional): if given, the blocks are converted by T at the end
             (--transform-result).
         name (str): name of the free parameters
+        sym2 (Symmetry, optional): if given, every block is also transformed by sym2
+            (transform_block), which gives the blocks of the projection on the atom that
+            sym2 maps the projected atom to (-p2).
     Returns:
-        dict {S: Tensor}
+        dict {S: Tensor}, or (blocks, blocks2) if sym2 is given
     """
     if n_op is None:
         n_op = X.dim2 - len(S0)
@@ -375,13 +391,8 @@ def sublat_blocks_num(S0, members, stab, X, s_opt, onsager=False, n_op=None, sym
     float_vals = get_float_vals() if s_opt.num_prec is not None else None
     warn_prec = getattr(s_opt, 'num_warn_prec', None)
     near = []  # near misses of the recognition, one warning per orbit
-    blocks = {}
-    for S, g in members.items():
-        if tuple(S) == tuple(S0):
-            Xb = X0
-        else:
-            S_t, Xb = transform_block(X0, g, S0, n_op)
-            assert S_t == tuple(S), (S_t, S)
+
+    def finish(Xb):
         if T is not None:
             Xb = convert_columns(Xb, T)
         if warn_prec is not None and s_opt.num_prec is not None:
@@ -389,12 +400,27 @@ def sublat_blocks_num(S0, members, stab, X, s_opt, onsager=False, n_op=None, sym
                                               vals=float_vals)
             if n:
                 near.append((d, c, n))
-        blocks[tuple(S)] = _columns_to_tensor(X, Xb.t, pivs, name, s_opt.num_prec,
-                                              round_prec=s_opt.round_prec, float_vals=float_vals)
+        return _columns_to_tensor(X, Xb.t, pivs, name, s_opt.num_prec,
+                                  round_prec=s_opt.round_prec, float_vals=float_vals)
+
+    blocks = {}
+    blocks2 = {}
+    for S, g in members.items():
+        if tuple(S) == tuple(S0):
+            Xb = X0
+        else:
+            S_t, Xb = transform_block(X0, g, S0, n_op)
+            assert S_t == tuple(S), (S_t, S)
+        blocks[tuple(S)] = finish(Xb)
+        if sym2 is not None:
+            S2, Xb2 = transform_block(Xb, sym2, S, n_op)
+            blocks2[S2] = finish(Xb2)
     if near:
         d, c, _ = max(near)
         print_near_miss_warning(sum(x[2] for x in near), c, d, s_opt.num_prec, warn_prec,
                                 where='in the blocks of orbit {}, '.format(tuple(S0)))
+    if sym2 is not None:
+        return blocks, blocks2
     return blocks
 
 

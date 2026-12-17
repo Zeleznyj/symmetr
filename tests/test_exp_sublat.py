@@ -364,7 +364,7 @@ def test_T10_partial_orbit():
         sym_res(parse('res j E -f CrMnSb/findsym_partial.in --exp 1 --exp-sublat'))
 
 
-@pytest.mark.parametrize('args', ['--exp 3 --exp-sublat -p2 2', '--exp 3 --exp-sublat -p 1 -p2 2', '--exp-sublat',
+@pytest.mark.parametrize('args', ['--exp 3 --exp-sublat -p2 2', '--exp-sublat',
                                   '--exp 3 --noso', '--exp 3 --exp-sublat -e',
                                   '--exp 3 --exp-sublat --T-sym-inds 1,2'])
 def test_T10_rejected_options(args):
@@ -404,6 +404,49 @@ def test_projection():
     r = expansion(CRMNSB, 1)
     assert len(r_p.free_symbols) >= len(r.free_symbols)
     assert sorted(r_p.blocks) == [(1,), (2,)]
+
+
+@pytest.mark.parametrize('inp,p,p2,k,extra', [(CRMNSB, 1, 2, 2, ''), (CRMNSB, 1, 2, 3, ''),
+                                               (IRMN3, 2, 3, 2, ''), (IRMN3, 2, 4, 1, '--legacy-solver'),
+                                               (IRMN3, 2, 3, 2, '--transform-result'), (CRMNSB, 1, 2, 2, '--noso'),
+                                               (MNTE, 1, 2, 2, '--transform-result --dont-round')])
+def test_projection2(inp, p, p2, k, extra):
+    # -p2: chi_p2(g m) = g . chi_p(m) for every g mapping atom p to atom p2, with the same
+    # free parameters in both results; and the same family of tensors as a direct -p p2
+    rng = np.random.default_rng(2)
+    base = 'res j E -f {} --exp {} --exp-sublat {}'.format(inp, k, extra)
+    r1, r2 = sym_res(parse(base + ' -p {} -p2 {}'.format(p, p2)))
+    assert sorted(r2.blocks) == sorted(r1.blocks)
+    assert r2.free_symbols == r1.free_symbols
+    params = {x: rng.normal() for x in r1.free_symbols}
+    assert len(params) > 0
+    syms, _ = cart_syms_nonmag(inp)
+    gs = [g for g in syms if g.permutations[p] == p2]
+    assert len(gs) > 0
+    D = Tensor(0, 3, 2, ind_types=(1, -1))
+    D.def_trans(ind_trans=['j', 'E'], T_comp=1)
+    m = {s: rng.normal(size=3) for s in r1.sites}
+    chi_m = _evaluate(r1, params, m)
+    X = D.copy0()
+    for ind in X:
+        X[ind] = chi_m[ind]
+    for g in gs:
+        # without spin-orbit coupling the spatial operations do not act on the moments
+        Rs = np.eye(3) if '--noso' in extra else np.array(sympy.N(g.Rs), dtype=float)
+        m_t = {g.permutations[s]: Rs @ m[s] for s in r1.sites}
+        lhs = _evaluate(r2, params, m_t)
+        Xg = X.transform(g)
+        rhs = np.array([[float(Xg[(i, j)]) for j in range(3)] for i in range(3)])
+        assert np.max(np.abs(lhs - rhs)) < 1e-10
+    if '--transform-result' in extra:
+        return
+    r_d = sym_res(parse(base + ' -p {}'.format(p2)))
+    c2, cd = r2.to_sympy(), r_d.to_sympy()
+    n = [moment_symbols(r1.sites)[(s, a)] for s in r1.sites for a in range(3)]
+    for i in range(3):
+        for j in range(3):
+            e2, ed = sympy.expand(c2[i, j]), sympy.expand(cd[i, j])
+            assert same_span(param_polys(e2, free_params(e2)), param_polys(ed, free_params(ed)), n), (i, j)
 
 
 @pytest.mark.parametrize('k', [2, 3])

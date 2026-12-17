@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `-p2` with `--exp k --exp-sublat`: the expansion projected on the second atom is generated from the one on the
+  first by an operation mapping the first atom to the second (block-wise, `expansion.transform_block`), so both
+  share the free parameters. `sym_res` returns the pair of `SublatExpansion`s; the orbits of the second are mapped
+  with `expansion.map_orbits`. Works in the default, `--legacy-solver`, `--noso` and `--transform-result` modes.
+  Test `test_projection2` in `tests/test_exp_sublat.py`.
+
 ## 0.12.1 (2026-12-02)
 
 ### Added

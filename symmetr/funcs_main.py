@@ -475,7 +475,8 @@ def sym_res_exp_sublat(opt, printit=False, include_T=None):
             'exp_sublat_T' is in --debug.
 
     Returns:
-        expansion.SublatExpansion
+        expansion.SublatExpansion, or a pair (result for atom -p, result for atom -p2) if -p2
+        is set
     """
     if opt['inp'] is None:
         raise InputError('--exp-sublat requires a findsym input file.')
@@ -515,15 +516,27 @@ def sym_res_exp_sublat(opt, printit=False, include_T=None):
     else:
         syms = [sym for sym in syms_all if not sym.has_T]
 
-    # projection: only operations that keep the atom in place
-    if opt['atom'] != -1:
-        syms = [sym for sym in syms if sym.permutations[opt['atom']] == opt['atom']]
-
     # no spin-orbit coupling: G_spatial x SO(3)_spin
+    # (the spin rotations fix every atom, so they survive the projection below)
     if opt['noso']:
         syms = expansion.noso_group(syms, C=_cart_to_sym_basis(opt, T))
         print('No spin-orbit coupling: spatial operations act trivially on spin; '
               'invariance under global SO(3) spin rotations is imposed.')
+
+    # -p2: an operation mapping the projected atom to the second one; the blocks for the
+    # second atom are X2^(sorted(pi_g S)) = canon(g . X^(S)), as in sym_res_exp
+    sym2 = None
+    if opt['atom2'] != -1:
+        for sym in syms:
+            if sym.permutations.get(opt['atom']) == opt['atom2']:
+                sym2 = sym
+                break
+        if sym2 is None:
+            raise Exception('Did not find symmetry connecting the two atoms!')
+
+    # projection: only operations that keep the atom in place
+    if opt['atom'] != -1:
+        syms = [sym for sym in syms if sym.permutations[opt['atom']] == opt['atom']]
 
     n_op = opt['op_lengths'][0] + opt['op_lengths'][1]
     op_contravar = (1,)*opt['op_lengths'][0] + (-1,)*opt['op_lengths'][1] + (-1,) * k
@@ -563,6 +576,7 @@ def sym_res_exp_sublat(opt, printit=False, include_T=None):
           '{} block(s) in {} orbit(s).'.format(k, sites, len(multisets), len(orbs)))
 
     blocks = {}
+    blocks2 = {}
     for io, (S0, members) in enumerate(orbs):
         if opt['debug_time']:
             t0 = time.perf_counter()
@@ -581,36 +595,56 @@ def sym_res_exp_sublat(opt, printit=False, include_T=None):
         if fast_num:
             orbit_blocks = expansion.sublat_blocks_num(
                 S0, members, stab, X, s_opt, onsager=same_op_sym, n_op=n_op, sym_inds=sym_inds_all,
-                T=T if opt['transform_result'] else None, name=par_name)
+                T=T if opt['transform_result'] else None, name=par_name, sym2=sym2)
+            if sym2 is not None:
+                orbit_blocks, orbit_blocks2 = orbit_blocks
+                blocks2.update(orbit_blocks2)
             blocks.update(orbit_blocks)
         else:
             X0 = expansion.symmetrize_block(S0, stab, X, s_opt, onsager=same_op_sym, n_op=n_op,
                                             sym_inds=sym_inds_all)
             orbit_blocks = expansion.generate_orbit(X0, S0, members, n_op)
-            for S, Xb in orbit_blocks.items():
+
+            def finish(Xb):
                 if opt['transform_result']:
                     Xb = expansion.convert_tensor(Xb, T)
                 if opt['numX']:
                     # NumTensor.copy0 does not keep the name
                     Xb.name = par_name
-                    blocks[S] = _recognize(Xb, opt)
-                else:
-                    # generated blocks carry float noise from the transformation (as in -p2)
-                    if opt['round_prec'] is not None:
-                        Xb.round(opt['round_prec'])
-                    # symbolic mode: symmetrization relies on the default name 'x', rename afterwards
-                    blocks[S] = _rename_free_params(Xb, X, par_name)
+                    return _recognize(Xb, opt)
+                # generated blocks carry float noise from the transformation (as in -p2)
+                if opt['round_prec'] is not None:
+                    Xb.round(opt['round_prec'])
+                # symbolic mode: symmetrization relies on the default name 'x', rename afterwards
+                return _rename_free_params(Xb, X, par_name)
+
+            for S, Xb in orbit_blocks.items():
+                if sym2 is not None:
+                    S2, Xb2 = expansion.transform_block(Xb, sym2, S, n_op)
+                    blocks2[S2] = finish(Xb2)
+                blocks[S] = finish(Xb)
         if opt['debug_time']:
             print('Orbit {} ({} blocks, stabilizer of {} operations): {:.1f} s'.format(
                 S0, len(members), len(stab), time.perf_counter() - t0))
 
-    res = expansion.SublatExpansion(blocks, sites, k, n_op,
-                                    orbits=[(S0, sorted(members)) for S0, members in orbs],
-                                    op_types=opt['op_types'])
+    orbits_out = [(S0, sorted(members)) for S0, members in orbs]
+    res = expansion.SublatExpansion(blocks, sites, k, n_op, orbits=orbits_out, op_types=opt['op_types'])
+    if sym2 is not None:
+        res_2 = expansion.SublatExpansion(blocks2, sites, k, n_op,
+                                          orbits=expansion.map_orbits(orbits_out, sym2),
+                                          op_types=opt['op_types'])
     if printit:
         res.pprint()
         if opt['latex']:
             res.pprint(latex=True)
+        if sym2 is not None:
+            print('')
+            print('Response tensor for atom %s' % opt['atom2'])
+            res_2.pprint()
+            if opt['latex']:
+                res_2.pprint(latex=True)
+    if sym2 is not None:
+        return res, res_2
     return res
 
 def sym_res(opt,printit=False):
