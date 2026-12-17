@@ -127,8 +127,10 @@ can be substituted afterwards (see below).
   lattice translation, use a supercell as the input; the translations relating them are taken into account.
 - The Onsager relations are applied as in the other modes. For ``j E`` this means that terms of odd order are
   antisymmetric and terms of even order symmetric in the two indices.
-- ``-p`` (projection) and ``--noso`` (see below) can be used; ``--equiv``, ``-p2``, ``--syms``, ``--T-sym-inds``
-  and ``--T-asym-inds`` cannot.
+- ``-p`` (projection), ``-p2`` and ``--noso`` (see below) can be used; ``--equiv``, ``--syms``, ``--T-sym-inds``
+  and ``--T-asym-inds`` cannot. With ``-p a -p2 a2`` the expansion for atom *a2* is obtained from the one for *a*
+  by an operation *g* that maps *a* to *a2*, :math:`X_{a2}^{(\mathrm{sorted}(gS))} = g \cdot X_a^{(S)}`, so both
+  use the same free parameters; ``sym_res`` then returns the pair of expansions.
 - ``--exp n`` without ``--exp-sublat`` keeps its previous meaning (expansion in a single order parameter of a
   collinear magnet). For more than two sublattices the two are not equivalent: the sublattice-resolved expansion
   of a given order can be more constrained than the collinear one evaluated at :math:`\mathbf{m}_s = \sigma_s \mathbf{n}`.

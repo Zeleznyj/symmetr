@@ -106,8 +106,6 @@ class options(object):
                                      'since the expansion variables are the magnetic atoms.')
                 if self['equiv']:
                     raise InputError('--exp-sublat cannot be used with --equiv.')
-                if self['atom2'] != -1:
-                    raise InputError('--exp-sublat cannot be used with -p2.')
                 if self['syms_sel'] != -1:
                     raise InputError('--exp-sublat cannot be used with --syms: the orbits of the '
                                      'sublattice blocks require the full symmetry group.')
@@ -222,8 +220,8 @@ def parse(clargs=None):
     parser_res.add_argument('--exp-sublat',action='store_true',default=False,dest='exp_sublat',help=\
             'Used together with --exp k. Expands the response tensor to order k in the moments of all magnetic\
             atoms of the input (atoms with a nonzero moment; the directions of the moments are ignored).\
-            Works for non-collinear magnets. Can be combined with -p and --noso. Not compatible with --equiv,\
-            -p2, --syms, --T-sym-inds and --T-asym-inds.')
+            Works for non-collinear magnets. Can be combined with -p, -p2 and --noso. Not compatible with --equiv,\
+            --syms, --T-sym-inds and --T-asym-inds.')
     parser_res.add_argument('--syms-noso',default=-1,help='Like --syms, but fot noso symmetry operations',dest='syms_sel_noso')
     parser_res.add_argument('--noso',action='store_const',const=True,default=False,help=
             'Symmetry without spin-orbit coupling. Very experimental.')
